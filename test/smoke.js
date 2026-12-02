@@ -15,8 +15,36 @@ Object.assign(process.env, {
 const realFetch = global.fetch;
 const seen = [];
 const { jsPDF } = require('../engine/vendor/jspdf.umd.min.js');
-const pdfBytes = (() => { const d = new jsPDF({ orientation: 'landscape', format: 'a3' }); d.text('RT32000_GA_002 (test stand-in)', 20, 20); return Buffer.from(d.output('arraybuffer')); })();
-const item = (id, name, parent, extra) => Object.assign({ id, name, size: 1000, webUrl: 'https://sp/' + name, lastModifiedDateTime: '2026-11-01T00:00:00Z', parentReference: { driveId: 'drive1', path: '/drives/drive1/root:/' + parent } }, extra || {});
+const mkPdf = (title, rsa) => { const d = new jsPDF({ orientation: 'landscape', format: 'a3' }); d.text(title, 20, 20); if (rsa) d.text('RSA Pty Ltd | www.rsaeng.com.au', 20, 40); return Buffer.from(d.output('arraybuffer')); };
+
+// mock Product Hub: Product Data/<Family>/<Product>/<files>; true = RSA stamped copy
+const TREE = {
+  'Water Tanks': {
+    RT32000: { 'RT32000_GA_001.pdf': false, 'RT32000_GA_002.pdf': true, 'RT32000 notes.pdf': false, _CAD: { 'RT32000_GA_004.pdf': false }, '00_Superseded': { 'RT32000_GA_003.pdf': false } },
+    RT4500: { 'RT4500_GA_001.pdf': false }, RT4500S: { 'RT4500S_GA_001.pdf': false }, '00_Superseded': { 'RT9_GA_001.pdf': false }
+  },
+  'Industrial Process Tanks': {
+    IT50000: { 'IT50000_GA_001.pdf': false, 'IT50000_GA_002.pdf': true }, IT500: { 'IT500_GA_001.pdf': false },
+    IT14000: { 'IT14000 _GA_001.pdf': false, 'IT14000 _GA_002.pdf': false }
+  },
+  'Liquid Fertiliser Products': { LF50000: { 'LF50000_GA_001.pdf': false } },
+  'Fire Fighting Equipment': { FFCH800: { 'FFCH800_GA_001.pdf': false, 'FFCH800_GA_003.pdf': false }, FF1000T: { 'FF1000T_GA_001.pdf': false }, 'FF1000T-D': { 'FF1000T-D_GA_002.pdf': false } },
+  'Hose and Cable Floats': { MTF560: { 'MTF560_GA_001.pdf': false } },
+  Separators: { 'SEP-3200': { 'SEP-3200 brochure.pdf': false } },
+  '00_ARCHIVE': { RT32000: { 'RT32000_GA_009.pdf': false } }
+};
+const byId = {};
+let nid = 0;
+function node(path) { let n = { 'Product Data': TREE }; for (const p of path.split('/')) { if (!n || typeof n !== 'object' || !(p in n)) return undefined; n = n[p]; } return n; }
+function itemFor(parent, name, v) {
+  const id = 'i' + Buffer.from(parent + '/' + name).toString('hex').slice(-40);
+  const it = { id, name, webUrl: 'https://coercogroup.sharepoint.com/' + parent + '/' + name, lastModifiedDateTime: '2026-11-01T00:00:00Z', parentReference: { driveId: 'drive1', path: '/drives/drive1/root:/' + parent } };
+  if (typeof v === 'object') it.folder = { childCount: Object.keys(v).length };
+  else { it.file = { mimeType: 'application/pdf' }; it.bytes = mkPdf(name, v); it.size = it.bytes.length; }
+  byId[id] = it; return it;
+}
+const strip = it => { const o = Object.assign({}, it); delete o.bytes; return o; };
+const graphCalls = [];
 global.fetch = async (url, opts = {}) => {
   const u = String(url);
   const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json' } });
@@ -34,17 +62,20 @@ global.fetch = async (url, opts = {}) => {
     return json({ access_token: 'graph-token', expires_in: 3600 });
   }
   if (u.startsWith('https://graph.microsoft.com/')) {
-    seen.push('graph');
+    seen.push('graph'); graphCalls.push(u);
     assert.equal(opts.headers.Authorization, 'Bearer graph-token');
-    if (/root:\/Product%20Data\?/.test(u)) return json({ id: 'folder1' });
-    if (/items\/folder1\/search/.test(u)) return json({ value: [
-      item('f1', 'RT32000_GA_002.pdf', 'Product Data/Water Tanks/RT32000', { file: { mimeType: 'application/pdf' } }),
-      item('x1', 'Secret.pdf', 'Sales/Deals', { file: { mimeType: 'application/pdf' } })
-    ] });
-    if (/children/.test(u)) return json({ value: [item('d1', 'IT32000', 'Product Data/Industrial Process Tanks', { folder: { childCount: 6 } })] });
-    if (/items\/f1\/content/.test(u)) return new Response(pdfBytes, { status: 200, headers: { 'content-type': 'application/pdf' } });
-    if (/items\/f1\?/.test(u)) return json(item('f1', 'RT32000_GA_002.pdf', 'Product Data/Water Tanks/RT32000', { file: { mimeType: 'application/pdf' }, size: pdfBytes.length }));
-    if (/items\/x1\?/.test(u)) return json(item('x1', 'Secret.pdf', 'Sales/Deals', { file: { mimeType: 'application/pdf' } }));
+    if (/\/search\(/.test(u)) return json({ error: { code: 'generalException' } }, 500); // as Raph saw under Sites.Selected
+    let m = u.match(/\/drives\/drive1\/root:\/(.+?):\/children/);
+    if (m) {
+      const path = decodeURIComponent(m[1]); const n = node(path);
+      if (!n || typeof n !== 'object') return json({ error: { code: 'itemNotFound' } }, 404);
+      return json({ value: Object.entries(n).map(([k, v]) => strip(itemFor(path, k, v))) });
+    }
+    m = u.match(/\/items\/([^/?]+)\/content/);
+    if (m && byId[m[1]]) return new Response(byId[m[1]].bytes, { status: 200, headers: { 'content-type': 'application/pdf' } });
+    m = u.match(/\/items\/([^/?]+)\?/);
+    if (m && byId[m[1]]) return json(strip(byId[m[1]]));
+    if (m && m[1] === 'x1') return json({ id: 'x1', name: 'Secret.pdf', file: {}, size: 10, parentReference: { driveId: 'drive1', path: '/drives/drive1/root:/Sales/Deals' } });
     return json({ error: { code: 'itemNotFound' } }, 404);
   }
   return realFetch(url, opts);
@@ -67,7 +98,7 @@ require('../src/server.js');
 
   const tools = (await client.listTools()).tools.map(t => t.name).sort();
   console.error('tools:', tools.join(', '));
-  assert.deepEqual(tools, ['build_ga_drawing', 'check_ga_drawing', 'drawing_job_format', 'find_product_hub_files', 'get_product_hub_file', 'list_product_hub_folder', 'list_tank_models']);
+  assert.deepEqual(tools, ['build_ga_drawing', 'check_ga_drawing', 'drawing_job_format', 'find_product_hub_files', 'get_ga_drawing', 'get_product_hub_file', 'list_product_hub_folder', 'list_tank_models']);
   assert.match(client.getInstructions(), /sales rep checks every drawing/);
 
   const rt = JSON.parse(text(await client.callTool({ name: 'list_tank_models', arguments: { range: 'RT' } })));
@@ -98,13 +129,39 @@ require('../src/server.js');
   const stop = await client.callTool({ name: 'build_ga_drawing', arguments: { job: Object.assign({}, job, { model: 'IT99999' }) } });
   assert.match(text(stop), /No PDF made[\s\S]*STOP/);
 
-  const hits = JSON.parse(text(await client.callTool({ name: 'find_product_hub_files', arguments: { query: 'RT32000_GA' } })));
-  assert.equal(hits.length, 1, 'out-of-scope hit must be filtered'); assert.equal(hits[0].path, 'Water Tanks/RT32000/RT32000_GA_002.pdf');
-  const ls = JSON.parse(text(await client.callTool({ name: 'list_product_hub_folder', arguments: { path: 'Industrial Process Tanks' } })));
-  assert.equal(ls[0].name, 'IT32000');
+  // brief s7 test table
+  const ga = async code => { const r = await client.callTool({ name: 'get_ga_drawing', arguments: { stock_code: code } }); assert(!r.isError, text(r)); return { meta: JSON.parse(r.content[0].text), pdf: r.content.find(c => c.type === 'resource') }; };
+  const CASES = [
+    ['RT32000-MSG', 'Water Tanks/RT32000/RT32000_GA_002.pdf', true],
+    ['LF50000', 'Liquid Fertiliser Products/LF50000/LF50000_GA_001.pdf', false],
+    ['IT500001.2-MSG', 'Industrial Process Tanks/IT50000/IT50000_GA_002.pdf', true],
+    ['IT140001.2-BEI', 'Industrial Process Tanks/IT14000/IT14000 _GA_002.pdf', false],
+    ['FFCH800', 'Fire Fighting Equipment/FFCH800/FFCH800_GA_003.pdf', false],
+    ['MTF560', 'Hose and Cable Floats/MTF560/MTF560_GA_001.pdf', false],
+    ['RT4500S-MER', 'Water Tanks/RT4500S/RT4500S_GA_001.pdf', false],
+    ['FF1000T-D', 'Fire Fighting Equipment/FF1000T-D/FF1000T-D_GA_002.pdf', false],
+    ['MT-EFS63', 'no product folder'], ['FREIGHT', 'no product folder'], ['SEP-3200', 'no GA in product folder'], ['XX123', 'no product folder']
+  ];
+  for (const [code, want, rsa] of CASES) {
+    const { meta, pdf } = await ga(code);
+    if (want.includes('/')) {
+      assert.equal(meta.found, true, code); assert.equal(meta.path, want, code); assert.equal(meta.rsa_stamped, rsa, code);
+      assert(pdf && pdf.resource.mimeType === 'application/pdf' && pdf.resource.blob.length > 100, code);
+      assert.equal(meta.revision, want.match(/GA_\d{3}/)[0]);
+    } else { assert.equal(meta.found, false, code); assert.equal(meta.reason, want, code); assert(!pdf); }
+    console.error(`  ${code.padEnd(15)} -> ${meta.found ? meta.path + (meta.rsa_stamped ? ' (RSA)' : '') : 'found: false (' + meta.reason + ')'}`);
+  }
+  const rtGa = (await ga('RT32000-MSG')).meta;
+  assert.deepEqual(rtGa.older_live_revisions, ['GA_001']); assert.equal(rtGa.family, 'Water Tanks'); assert.equal(rtGa.product, 'RT32000'); assert.equal(rtGa.file_name, 'RT32000_GA_002.pdf');
+  assert(!graphCalls.some(u => /search\(/.test(u)), 'must not use Graph search');
+
+  const hits = JSON.parse(text(await client.callTool({ name: 'find_product_hub_files', arguments: { query: 'RT32000' } })));
+  assert.equal(hits[0].path, 'Water Tanks/RT32000'); assert.equal(hits.length, 1, 'archive copy must be skipped');
+  const ls = JSON.parse(text(await client.callTool({ name: 'list_product_hub_folder', arguments: { path: 'Water Tanks/RT32000' } })));
+  assert(ls.find(x => x.name === 'RT32000_GA_002.pdf'));
   const bad = await client.callTool({ name: 'list_product_hub_folder', arguments: { path: '../Sales' } });
   assert(bad.isError);
-  const f = await client.callTool({ name: 'get_product_hub_file', arguments: { item_id: 'f1' } });
+  const f = await client.callTool({ name: 'get_product_hub_file', arguments: { item_id: ls.find(x => x.name === 'RT32000_GA_002.pdf').item_id } });
   assert(!f.isError, text(f)); assert(f.content.find(c => c.type === 'image'));
   const x = await client.callTool({ name: 'get_product_hub_file', arguments: { item_id: 'x1' } });
   assert(x.isError && /outside/.test(text(x)));
@@ -113,6 +170,8 @@ require('../src/server.js');
   const built = auditLines.find(l => l.tool === 'build_ga_drawing' && l.outcome === 'built');
   assert(built && built.pdf_sha256 && built.user === 'bradyn@coerco.com.au' && built.job.models[0] === 'RT32000');
   assert(seen.includes('mi') && seen.includes('exchange') && seen.filter(s => s === 'exchange').length === 1, 'token should be cached');
+  const gaAudit = auditLines.find(l => l.tool === 'get_ga_drawing' && l.stock_code === 'RT32000-MSG');
+  assert(gaAudit && gaAudit.file === 'Water Tanks/RT32000/RT32000_GA_002.pdf' && gaAudit.user === 'bradyn@coerco.com.au' && gaAudit.ts && gaAudit.sha256);
   console.error(`audit lines: ${auditLines.length}; sample: ${JSON.stringify(built)}`);
   console.error('\nALL SMOKE TESTS PASSED');
   await client.close();

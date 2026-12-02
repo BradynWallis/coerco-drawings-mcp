@@ -152,6 +152,18 @@ function previewPng(pdf, dpi = 60) {
   });
 }
 
+/** Text of page 1 of a PDF (poppler pdftotext). '' when it can't be read. */
+function firstPageText(pdf) {
+  return new Promise(resolve => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ga-'));
+    const src = path.join(dir, 'in.pdf'); fs.writeFileSync(src, pdf);
+    execFile('pdftotext', ['-f', '1', '-l', '1', '-q', src, '-'], { timeout: 30000, maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      resolve(err ? '' : String(out || ''));
+    });
+  });
+}
+
 /** Model summaries for list_tank_models. */
 function models(range) {
   const out = [];
@@ -176,4 +188,4 @@ function models(range) {
 function colours() { return COLOURS; }
 function reference(name) { return fs.readFileSync(path.join(ENGINE_DIR, name), 'utf8'); }
 
-module.exports = { check, build, previewPng, models, colours, reference, modelsOf, fileName, MODELS, ENGINE_VERSION: GA.version };
+module.exports = { check, build, previewPng, firstPageText, models, colours, reference, modelsOf, fileName, MODELS, ENGINE_VERSION: GA.version };

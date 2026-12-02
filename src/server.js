@@ -17,7 +17,7 @@ const LINKS = !/^(0|false|off|no)$/i.test(process.env.DOWNLOAD_LINKS || 'true');
 const LINK_HOURS = Number(process.env.DOWNLOAD_LINK_HOURS || 24);
 const PREVIEW_DPI = Number(process.env.PREVIEW_DPI || 75);
 
-const INSTRUCTIONS = `Coerco Drawings builds Coerco client GA / nozzle arrangement drawings (A3 PDF) with the same engine as the Coerco GA Drawings app (engine v${drawing.ENGINE_VERSION}), and reads tank files (GA PDFs, STEP, lifting plans) from the Coerco Product Hub. Read only: it changes nothing in SharePoint, EXO or HubSpot.
+const INSTRUCTIONS = `Coerco Drawings returns the current published GA drawing for a stock code (get_ga_drawing), builds new Coerco client GA / nozzle arrangement drawings (A3 PDF) with the same engine as the Coerco GA Drawings app (engine v${drawing.ENGINE_VERSION}), and reads tank files (GA PDFs, STEP, lifting plans) from the Coerco Product Hub. Read only: it changes nothing in SharePoint, EXO or HubSpot.
 
 How to use it:
 1. Read the Coerco sales proposal (it wins over client info) and any client nozzle schedule.
@@ -154,14 +154,36 @@ function buildServer(req) {
     return { result: { content }, detail: Object.assign(detail, { outcome: 'built' }) };
   });
 
+  tool('get_ga_drawing', {
+    title: 'Get the current GA drawing for a stock code',
+    description: 'Returns the current published GA drawing PDF from the Product Hub for a Coerco stock code (e.g. RT32000-MSG, IT500001.2-MSG, LF50000, FFCH800), with file_name, product, family, revision (e.g. GA_002), rsa_stamped, last_modified and web_url. Picks the longest product folder the code starts with (SG and -suffix allowed after it), then the highest numbered <product>_GA_###.pdf directly in that folder; Superseded, Archive and _CAD folders are never used. Fittings (MT-, COMP-, CONS-, TAL-) and FREIGHT never match. No current drawing returns {found:false, reason}. This is the published drawing; build_ga_drawing makes a new client GA.',
+    inputSchema: { stock_code: z.string().min(1).max(60).describe('EXO stock code, e.g. RT32000-MSG') },
+    annotations: RO
+  }, async ({ stock_code }) => {
+    const code = stock_code.trim();
+    const r = await graph.getGaDrawing(code);
+    if (!r.found) {
+      const out = Object.assign({ found: false, stock_code: code }, r);
+      return { result: { content: [text(JSON.stringify(out, null, 1))] }, detail: { outcome: 'not_found', stock_code: code, reason: r.reason, product: r.product || null } };
+    }
+    const meta = r.meta;
+    meta.rsa_stamped = /rsaeng\.com\.au/i.test(await drawing.firstPageText(r.bytes));
+    const content = [text(JSON.stringify(meta, null, 1)),
+      { type: 'resource', resource: { uri: `coerco-drawings://product-hub/ga/${encodeURIComponent(meta.file_name)}`, mimeType: 'application/pdf', blob: r.bytes.toString('base64') } }];
+    return {
+      result: { content },
+      detail: { outcome: 'found', stock_code: code, file: meta.path, revision: meta.revision, rsa_stamped: meta.rsa_stamped, bytes: meta.size_bytes, sha256: audit.sha256(r.bytes), over_15mb: !!meta.over_15mb }
+    };
+  });
+
   tool('find_product_hub_files', {
-    title: 'Find Product Hub files',
-    description: 'Searches the Coerco Product Hub product data for files, e.g. a tank model ("IT32000"), a GA ("RT32000_GA_002") or a document name. Returns names, folders, sizes, item ids and SharePoint links.',
-    inputSchema: { query: z.string().min(1).max(200).describe('What to search for') },
+    title: 'Find Product Hub product folders',
+    description: 'Finds product folders in the Product Hub product data by product code or family name (e.g. "IT32000", "RT45", "Water Tanks"). Returns product, family, folder path and item id; open a folder with list_product_hub_folder. For the current GA of a stock code use get_ga_drawing.',
+    inputSchema: { query: z.string().min(1).max(200).describe('Product code or family name, or part of one') },
     annotations: RO
   }, async ({ query }) => {
-    const hits = await graph.search(query);
-    return { result: { content: [text(hits.length ? JSON.stringify(hits, null, 1) : 'Nothing found in the Product Hub for that.')] }, detail: { query, count: hits.length } };
+    const hits = await graph.findProducts(query);
+    return { result: { content: [text(hits.length ? JSON.stringify(hits, null, 1) : 'No product folder in the Product Hub matches that.')] }, detail: { query, count: hits.length } };
   });
 
   tool('list_product_hub_folder', {

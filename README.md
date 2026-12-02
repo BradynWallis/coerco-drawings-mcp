@@ -14,11 +14,21 @@ A remote MCP server that lets Claude build Coerco client GA / nozzle arrangement
 | `drawing_job_format` | Job JSON fields, fitting library, colours, standard notes |
 | `check_ga_drawing` | Lays out a job without drawing it. Returns INFO / MOVED / WARN / STOP lines |
 | `build_ga_drawing` | Builds the A3 PDF. Returns the engine messages, a PNG preview, and a download link (or the PDF itself) |
-| `find_product_hub_files` | Searches the Product Hub product data folder (e.g. `RT32000_GA`) |
+| `get_ga_drawing` | **The current published GA for a stock code** (e.g. `RT32000-MSG`): the PDF plus `file_name`, `product`, `family`, `revision`, `rsa_stamped`, `last_modified`, `web_url`. Returns `{found: false, reason}` when there's none. Rules below |
+| `find_product_hub_files` | Finds product folders by code or family name (folder index, not Graph search) |
 | `list_product_hub_folder` | Lists a folder under the product data path |
 | `get_product_hub_file` | Opens a file by item id. PDFs come back with a page-1 preview. Files outside `PRODUCT_DATA_PATH` are refused |
 
 If a job has no `prepared_by`, the server fills it from the signed-in user's name (e.g. "Bradyn Wallis" becomes "B. Wallis").
+
+## get_ga_drawing rules (connector brief, same as the proposal skill)
+
+1. **Product folder:** `Product Data/<Family>/<Product>`, enumerated with `children` calls only (Graph `search` isn't supported under Sites.Selected). Families and products whose names contain *Superseded* or *Archive*, and `_CAD` folders, are skipped. The match is the **longest** product folder name the stock code starts with, followed only by an optional SG (`1.2`) and/or a `-suffix`: `IT500001.2-MSG` → `IT50000`, `RT4500S-MER` → `RT4500S`, `FF1000T-D` → `FF1000T-D`. Fittings (`MT-`, `COMP-`, `CONS-`, `TAL-`) and `FREIGHT` never match.
+2. **File:** the highest numbered `<product>_GA_###.pdf` directly in that folder (not subfolders), with a stray space before `_GA` tolerated (`IT14000 _GA_002.pdf`). `revision` is that number, e.g. `GA_002`. Any lower numbered GAs still in the folder are listed in `older_live_revisions`.
+3. **`rsa_stamped`** is true when page 1 contains `rsaeng.com.au` (the RSA Pty Ltd stamped copy).
+4. **No match** returns `{found: false, reason: "no product folder" | "no GA in product folder"}`. A superseded drawing is never returned instead.
+
+The folder index is cached for 10 minutes (`INDEX_TTL_MIN`). A code with no match forces one refresh, in case a folder has just been published. GAs over 15 MB are returned but flagged `over_15mb`; anything over `MAX_GA_BYTES` (40 MB) returns `found: false, reason: "file too large"` with its link. The audit line logs the user, stock code, file returned, revision, RSA flag and SHA-256.
 
 ## Runtime contract (as agreed with Raph)
 
@@ -50,7 +60,9 @@ Optional:
 | `DOWNLOAD_LINK_HOURS` | `24` | Link lifetime |
 | `PUBLIC_BASE_URL` | from `X-Forwarded-Host` | Base URL used in download links |
 | `PREVIEW_DPI` | `75` | Preview image resolution |
-| `MAX_PRODUCT_HUB_FILE_BYTES` | 15 MB | Largest Product Hub file brought into a chat |
+| `MAX_PRODUCT_HUB_FILE_BYTES` | 15 MB | Largest file `get_product_hub_file` brings into a chat |
+| `MAX_GA_BYTES` | 40 MB | Largest GA `get_ga_drawing` returns |
+| `INDEX_TTL_MIN` | `10` | Product folder index cache |
 
 No secrets are needed.
 
@@ -83,7 +95,7 @@ There is one JSON line on stdout per tool call, which Azure collects. Example:
 ## Build and deploy
 
 ```bash
-npm ci && npm test                       # smoke test: tools, RT32000-MSG build, STOP case, mocked Graph chain, audit lines
+npm ci && npm test                       # smoke test: tools, RT32000-MSG build, STOP case, brief s7 GA lookups, mocked Graph chain, audit lines
 docker build -t coerco-drawings-mcp:1.0.0 .
 ```
 
@@ -123,3 +135,8 @@ engine/           drawing engine, model packs, fonts, logo, references (from the
 test/smoke.js     end-to-end test with Microsoft endpoints mocked
 examples/         sample drawing jobs
 ```
+
+## Changes
+
+- **v1.1.0** (02/12/2026). Added `get_ga_drawing(stock_code)` from the connector brief, covering every row of the brief's test table. Product Hub lookups now enumerate folders instead of calling Graph search, which returns 500 under Sites.Selected. `find_product_hub_files` now searches the product folder index.
+- **v1.0.0** (02/12/2026). First release: GA build tools, Product Hub read, audit lines, container.

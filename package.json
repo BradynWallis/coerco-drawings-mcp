@@ -1,6 +1,6 @@
 {
   "name": "coerco-drawings-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Coerco Drawings - MCP connector that builds Coerco GA / nozzle arrangement drawings and reads Product Hub tank files",
   "private": true,
   "main": "src/server.js",
