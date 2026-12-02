@@ -1,0 +1,7 @@
+node_modules
+test
+examples
+.git
+.github
+*.md
+!engine/*.md

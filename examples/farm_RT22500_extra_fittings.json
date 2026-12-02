@@ -1,0 +1,67 @@
+{
+ "model": "RT22500",
+ "out": "RT22500_extra_fittings_RevA.pdf",
+ "proposal": "",
+ "drawing_no": "",
+ "rev": "A",
+ "date": "23/11/2026",
+ "prepared_by": "B. Wallis",
+ "client": "Smith Farming Pty Ltd",
+ "attention": "John Smith",
+ "tank_tag": "TK-01",
+ "tank_tag_short": "TK-01",
+ "qty": 1,
+ "sg": "1.0",
+ "colour": "MSG",
+ "notes": {
+  "TANK": [
+   "Tank tag: TK-01. Quantity: 1 off."
+  ],
+  "INSTALLATION": [
+   "To be installed on a flat surface only, free from debris. Tank roof not trafficable.",
+   "Refer to relevant Coerco IOM."
+  ]
+ },
+ "fittings": [
+  {
+   "tag": "N1",
+   "type": "brass",
+   "size": 40,
+   "bearing": 0,
+   "height": 120,
+   "service": "Outlet",
+   "desc": "Outlet - 40mm brass tank adaptor & lever ball valve"
+  },
+  {
+   "tag": "N2",
+   "type": "overflow",
+   "size": 90,
+   "bearing": 180,
+   "height": "ToT",
+   "service": "Overflow",
+   "desc": "Overflow - 90mm PVC"
+  },
+  {
+   "tag": "N3",
+   "type": "brass",
+   "size": 50,
+   "bearing": 90,
+   "height": "low level",
+   "service": "Trough outlet",
+   "desc": "Trough outlet - 50mm brass tank adaptor"
+  },
+  {
+   "tag": "N4",
+   "type": "brass",
+   "size": 50,
+   "bearing": 270,
+   "height": "low level",
+   "service": "Fire fighting",
+   "desc": "Fire fighting - 50mm brass tank flange"
+  },
+  {
+   "tag": "M1",
+   "type": "lid"
+  }
+ ]
+}

@@ -1,0 +1,311 @@
+[
+ {
+  "coerco": "Off White",
+  "vanglobe": "11TWT",
+  "suffix": "TWT",
+  "colorbond": "Surfmist",
+  "aliases": [
+   "Tank White"
+  ],
+  "standard": true,
+  "hex": "#ECECED"
+ },
+ {
+  "coerco": "Merino",
+  "vanglobe": "11MER",
+  "suffix": "MER",
+  "colorbond": "Paperbark",
+  "aliases": [
+   "Terrace"
+  ],
+  "standard": true,
+  "hex": "#D6CEC4"
+ },
+ {
+  "coerco": "Beige",
+  "vanglobe": "11BEI",
+  "suffix": "BEI",
+  "colorbond": null,
+  "aliases": [],
+  "standard": true,
+  "hex": "#B7AA95"
+ },
+ {
+  "coerco": "Earthtone",
+  "vanglobe": "11EAR",
+  "suffix": "EAR",
+  "colorbond": "Bushland",
+  "aliases": [
+   "Teatree"
+  ],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Autumn Brown",
+  "vanglobe": "11AUB",
+  "suffix": "AUB",
+  "colorbond": "Jasper",
+  "aliases": [
+   "Sorrell"
+  ],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Bronze Olive",
+  "vanglobe": "11BOL",
+  "suffix": "BOL",
+  "colorbond": null,
+  "aliases": [],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Heritage Green",
+  "vanglobe": "11HGN",
+  "suffix": "HGN",
+  "colorbond": "Cottage Green",
+  "aliases": [
+   "Evergreen",
+   "Kelp"
+  ],
+  "standard": true,
+  "hex": "#015841"
+ },
+ {
+  "coerco": "Forest Pine",
+  "vanglobe": "11FPI",
+  "suffix": "FPI",
+  "colorbond": "Plantation",
+  "aliases": [
+   "Hedge",
+   "Gable Green"
+  ],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Rivergum",
+  "vanglobe": "11RGM",
+  "suffix": "RGM",
+  "colorbond": "Wilderness",
+  "aliases": [
+   "Willow"
+  ],
+  "standard": true,
+  "hex": "#628884"
+ },
+ {
+  "coerco": "Mist Green",
+  "vanglobe": "11MSG",
+  "suffix": "MSG",
+  "colorbond": "Pale Eucalypt",
+  "aliases": [
+   "Meadow"
+  ],
+  "standard": true,
+  "hex": "#92B7AC"
+ },
+ {
+  "coerco": "Smooth Cream",
+  "vanglobe": "11SMC",
+  "suffix": "SMC",
+  "colorbond": "Classic Cream",
+  "aliases": [],
+  "standard": true,
+  "hex": "#ECDFC2"
+ },
+ {
+  "coerco": "Wheat",
+  "vanglobe": "11WHE",
+  "suffix": "WHE",
+  "colorbond": "Harvest",
+  "aliases": [],
+  "standard": true,
+  "hex": "#E6D1AB"
+ },
+ {
+  "coerco": "Desert Haze",
+  "vanglobe": "11DHZ",
+  "suffix": "DHZ",
+  "colorbond": "Sandbank",
+  "aliases": [
+   "Straw"
+  ],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Pale Terracotta",
+  "vanglobe": "11PTC",
+  "suffix": "PTC",
+  "colorbond": null,
+  "aliases": [],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Heritage Red",
+  "vanglobe": "11HRD",
+  "suffix": "HRD",
+  "colorbond": "Manor Red",
+  "aliases": [
+   "Red Oak"
+  ],
+  "standard": true,
+  "hex": "#913B05"
+ },
+ {
+  "coerco": "Mountain Blue",
+  "vanglobe": "11MTB",
+  "suffix": "MTB",
+  "colorbond": "Deep Ocean",
+  "aliases": [
+   "Bluestone"
+  ],
+  "standard": true,
+  "hex": "#014660"
+ },
+ {
+  "coerco": "Stormedge Blue",
+  "vanglobe": "11SEB",
+  "suffix": "SEB",
+  "colorbond": "Blue Ridge",
+  "aliases": [],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Torris Blue",
+  "vanglobe": "11TBU",
+  "suffix": "TBU",
+  "colorbond": null,
+  "aliases": [],
+  "standard": true,
+  "hex": "#4F7078"
+ },
+ {
+  "coerco": "Birch Grey",
+  "vanglobe": "11BIR",
+  "suffix": "BIR",
+  "colorbond": "Dune",
+  "aliases": [
+   "Birch"
+  ],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Light Grey",
+  "vanglobe": "11LGY",
+  "suffix": "LGY",
+  "colorbond": null,
+  "aliases": [],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Slate Grey",
+  "vanglobe": "11SLG",
+  "suffix": "SLG",
+  "colorbond": "Woodland Grey",
+  "aliases": [
+   "Grey Ridge",
+   "Thunder Grey"
+  ],
+  "standard": true,
+  "hex": "#6C6D70"
+ },
+ {
+  "coerco": "Dark Grey",
+  "vanglobe": "11DGY",
+  "suffix": "DGY",
+  "colorbond": null,
+  "aliases": [],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Metal Grey",
+  "vanglobe": "11MGY",
+  "suffix": "MGY",
+  "colorbond": "Ironstone",
+  "aliases": [
+   "Indigo Blue"
+  ],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Black",
+  "vanglobe": "11BLK",
+  "suffix": "BLK",
+  "colorbond": "Night Sky",
+  "aliases": [
+   "Ebony",
+   "22BLK"
+  ],
+  "standard": true,
+  "hex": "#130F05"
+ },
+ {
+  "coerco": "Tuscan Red",
+  "vanglobe": "11TUS",
+  "suffix": "TUS",
+  "colorbond": "Headland",
+  "aliases": [],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Gull Grey",
+  "vanglobe": "11GUL",
+  "suffix": "GUL",
+  "colorbond": "Shale Grey",
+  "aliases": [],
+  "standard": true,
+  "hex": "#D4D2D0"
+ },
+ {
+  "coerco": "Armour Grey",
+  "vanglobe": "11AGY",
+  "suffix": "AGY",
+  "colorbond": "Windspray",
+  "aliases": [],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Dusk",
+  "vanglobe": "11DSK",
+  "suffix": "DSK",
+  "colorbond": "Evening Haze",
+  "aliases": [
+   "Summershade"
+  ],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Aubergine",
+  "vanglobe": "11AUG",
+  "suffix": "AUG",
+  "colorbond": "Loft",
+  "aliases": [],
+  "standard": false,
+  "hex": null
+ },
+ {
+  "coerco": "Monument",
+  "vanglobe": "11CHA",
+  "suffix": "CHA",
+  "colorbond": "Monument",
+  "aliases": [
+   "Charcoal",
+   "Gunmetal Grey"
+  ],
+  "standard": true,
+  "hex": "#424146"
+ }
+]

@@ -1,0 +1,90 @@
+{
+ "proposal": "74271",
+ "rev": "A",
+ "date": "19/11/2026",
+ "prepared_by": "B. Wallis",
+ "client": "Mak Industrial Water Solutions",
+ "attention": "Ainsley Hayes",
+ "supply": "Ex works Coerco Dalwallinu",
+ "tank_tag": "TK-201 Potable Water Tank",
+ "tank_tag_short": "TK-201",
+ "qty": 1,
+ "sg": "1.2",
+ "colour": "MSG",
+ "model": "IT32000",
+ "drawing_no": "74271-GA-02",
+ "out": "74271-GA-02_RevA.pdf",
+ "notes": {
+  "TANK": [
+   "Tank tag: TK-201 - Potable Water Tank. Quantity: 1 off.",
+   "Cyclone tie-downs: not included (client to confirm)."
+  ],
+  "INSTALLATION": [
+   "To be installed on a flat surface only, free from debris. Tank roof not trafficable.",
+   "Refer to relevant Coerco IOM."
+  ],
+  "MATERIAL & STANDARDS": [
+   "Polyethylene with high ESCR, chemical resistance, stiffness &amp; toughness. UV stabilised.",
+   "Conforms to AS 4766:2020. Structurally designed to meet Region D, Terrain Category 1*, Importance Level 2 wind loads.",
+   "Tank restraints are required in wind regions C and D (refer AS1170.2); in regions A and B restraints may be required depending on site conditions, exposure and fill level.",
+   "*AS1170.2 winds for Z &le; 5 m: if tank is on an undulation &gt; 5 m above surrounds, refer to Coerco."
+  ]
+ },
+ "fittings": [
+  {
+   "tag": "N1",
+   "type": "stub",
+   "od": 110,
+   "table": "E",
+   "finish": "galv",
+   "bearing": 45,
+   "height": 150,
+   "size_label": "DN100\n(110 HDPE)",
+   "desc": "Outlet to mixing pump - extrusion welded HDPE stub flange",
+   "code": "MT-EFS110"
+  },
+  {
+   "tag": "N2",
+   "type": "stub",
+   "od": 32,
+   "table": "E",
+   "finish": "galv",
+   "bearing": 231,
+   "height": "ToT",
+   "size_label": "DN25\n(32 HDPE)",
+   "desc": "RO inlet - extrusion welded HDPE stub flange",
+   "code": "MT-EFS32"
+  },
+  {
+   "tag": "N3",
+   "type": "stub",
+   "od": 32,
+   "table": "E",
+   "finish": "galv",
+   "bearing": 270,
+   "height": 150,
+   "size_label": "DN25\n(32 HDPE)",
+   "desc": "Drain - extrusion welded HDPE stub flange",
+   "code": "MT-EFS32"
+  },
+  {
+   "tag": "N4",
+   "type": "stub",
+   "od": 63,
+   "table": "E",
+   "finish": "galv",
+   "bearing": 180,
+   "height": 150,
+   "size_label": "DN50\n(63 HDPE)",
+   "desc": "Recirculation return - extrusion welded HDPE stub flange",
+   "code": "MT-EFS63"
+  },
+  {
+   "tag": "M1",
+   "type": "lid",
+   "lid": 455,
+   "vent_tag": "V1",
+   "desc": "Manhole - screw lid & ring assembly (PPE)"
+  }
+ ]
+}
