@@ -1,6 +1,6 @@
 # Coerco Drawings – MCP connector
 
-A remote MCP server that lets Claude build Coerco client GA / nozzle arrangement drawings and read tank files from the Coerco Product Hub. It runs the same drawing engine as the **Coerco GA Drawings** app (engine v1.53, 48 tank models), so a drawing built through the connector matches one built in the app.
+A remote MCP server that lets Claude build Coerco client GA / nozzle arrangement drawings and read tank files from the Coerco Product Hub. It runs the same drawing engine as the **Coerco GA Drawings** app (engine v2.0, Engineering's SolidWorks GA template), so a drawing built through the connector matches one built in the app.
 
 - Owner: Bradyn Wallis (Sales Director)
 - Hosting: Raph Aguero, Azure Container Apps, Australia East
@@ -114,7 +114,7 @@ Add the endpoint as a custom connector, then ask Claude:
 
 > Build a GA for an RT32000 in Mist Green (RT32000-MSG) with the standard fittings, client "Coerco Pty Ltd (connector test)", attention Raphael Aguero.
 
-You should get two INFO lines and one WARN (N1 sits on the edge of the isometric picture, which is expected), a preview of the sheet and a download link. Part number RT32000-MSG, drawn by your initials.
+You should get two INFO lines and one WARN (N1 sits on the edge of the perspective picture, which is expected) and a preview of the sheet in Engineering's template, part number RT32000-MSG, drawn by your initials. You also get a download link, unless `DOWNLOAD_LINKS=false`.
 
 ## Updating the drawing engine
 
@@ -122,7 +122,6 @@ You should get two INFO lines and one WARN (N1 sits on the edge of the isometric
 1. Copy the skill's `scripts/ga_engine.js`, `scripts/vendor/`, `models/` and `assets/` into `engine/`, and copy `references/*.md` to `engine/`.
 2. Run `npm test`, bump `version` in `package.json`, then tag `vX.Y.Z`.
 
-The draftee SolidWorks drawing template agreed on 02/12/2026 isn't in engine v1.53 yet. It will come across with the next engine copy from the app.
 
 ## Layout
 
@@ -137,6 +136,8 @@ examples/         sample drawing jobs
 ```
 
 ## Changes
+
+- **v1.2.0** (02/12/2026). Updated to drawing engine v2.0 from the GA skill v2.0 and the app. Drawings now follow Engineering's SolidWorks GA template, using the Fira Sans font, with front and side views, a perspective view, and minimum SG by fitting. The connector's instructions now carry skill v2.0's numbering (`-GA-001`) and SG rules. The output renders pixel-identical to the skill's own runner.
 
 - **v1.1.0** (02/12/2026). Added `get_ga_drawing(stock_code)` from the connector brief, covering every row of the brief's test table. Product Hub lookups now enumerate folders instead of calling Graph search, which returns 500 under Sites.Selected. `find_product_hub_files` now searches the product folder index.
 - **v1.0.0** (02/12/2026). First release: GA build tools, Product Hub read, audit lines, container.

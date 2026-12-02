@@ -1,0 +1,4 @@
+{"kind":"system","client":"Sand King Pty Ltd","site":"Ora Banda","proposal":"73532","drawing_no":"73532-GA-001","rev":"A","date":"02/12/2026","prepared_by":"B. Wallis","sg":"1.2","colour":"MSG","layout":"row","out":"73532-GA-001_system_RevA.pdf",
+"tanks":[{"tag":"TK-01","model":"IT32000","fittings":[{"tag":"N1","type":"stub","od":110,"table":"E","finish":"galv","bearing":270,"height":2300,"desc":"Inlet - stub"},{"tag":"M1","type":"lid","lid":620,"vent_tag":"V1"}]},
+{"tag":"TK-02","model":"IT32000","fittings":[{"tag":"N1","type":"stub","od":160,"table":"E","finish":"galv","bearing":180,"height":175,"desc":"Outlet - stub"},{"tag":"M1","type":"lid","lid":620}]}],
+"connections":[{"from":"TK-01","to":"TK-02","od":160,"height":175,"service":"Balance line"}]}

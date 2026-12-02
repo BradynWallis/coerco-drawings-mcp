@@ -62,7 +62,7 @@ function tinted(model, colour) {
 const png = f => { const b = fs.readFileSync(A(f)); const p = PNG.sync.read(b); return { bytes: new Uint8Array(b), w: p.width, h: p.height }; };
 const ENV = {
   jsPDF, colours: COLOURS,
-  fonts: { regular: fs.readFileSync(A('LiberationSans-Regular.ttf')).toString('base64'), bold: fs.readFileSync(A('LiberationSans-Bold.ttf')).toString('base64') },
+  fonts: { regular: fs.readFileSync(A('FiraSans-Regular.ttf')).toString('base64'), bold: fs.readFileSync(A('FiraSans-Bold.ttf')).toString('base64') },
   logo: png('coerco_logo.png'), stampC: png('stamp_c.png')
 };
 

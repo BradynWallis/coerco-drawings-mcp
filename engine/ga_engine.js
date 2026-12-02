@@ -1,5 +1,7 @@
 /* Coerco client GA / nozzle arrangement drawing engine (A3 landscape PDF).
  * Single engine for the Coerco GA Drawings app (browser) and the Claude skill (node: scripts/ga.js).
+ * v2.0 (02/12/2026): drawings follow Engineering's SolidWorks GA template (zone-grid border, bottom title block, blue text,
+ *   front + side views, perspective view, QTY + TANK NOTES) and the minimum-SG rules for welded fittings (Gareth, 16/02/2026).
  * Port of ga.py v1.7 (19/11/2026); v1.9 20/11/2026: lid follows roof slope, shorter brass flanges. Drawing units: mm, origin bottom-left (converted for jsPDF at draw time).
  *
  * GAEngine.layout(job, pack)                 -> {noz, lid, msgs, stop}      (checks only)
@@ -132,7 +134,9 @@
   // TAVC11 profile from the product photos (scaled from the 121 mm holesaw spigot): flange Ø152 x 5, neck Ø120 x 8, cap Ø152 at the bottom
   // tapering to Ø126 with a rounded top edge, 65 tall (Bradyn 27/11/2026)
   const VENT_CAP = [[76, 0], [75.5, 6], [73, 26], [70, 44], [67.5, 55], [64, 61], [57, 64], [46, 65], [0, 65]];
-  const ORANGE = '#F7921E', CHAR = '#1D262E', GREY = '#8A8A8A', ZEBRA = '#F7F4EE', DIM = '#1F4E9A', WHITE = '#FFFFFF';
+  const ORANGE = '#F7921E', CHAR = '#1D262E', GREY = '#8A8A8A', ZEBRA = '#F7F4EE', DIM = '#0000FF', WHITE = '#FFFFFF';
+  // Coerco drafting standard (SolidWorks GA template used by Engineering's draftees; adopted 02/12/2026): blue text/dims, black line work
+  const BLUE = '#0000FF', RED = '#FF0000', BLACK = '#000000';
 
   // ------------------------------------------------------------------ helpers
   const angd = (a, b) => Math.abs((((a - b + 180) % 360) + 360) % 360 - 180);
@@ -251,6 +255,45 @@
     const cam = (T.iso_cams || {})['iso' + st.suffix], ex = cam ? {iso_cam: cam, iso_size: cam.size} : {};
     return {model: Object.assign({}, T, ex, {lift: st.lift || 0, stand: Object.assign({kind: k}, st)}), arr, img, _stand: k};
   }
+  // ------------------------------------------------------------------ minimum SG by fitting (Gareth Wallis, "IT Tanks - Important
+  // Inclusions", 16/02/2026; rules agreed with Bradyn 02/12/2026)
+  //  - welded fittings (stub flanges, roof stubs, pipe spigots, extrusion welded thread adaptors) under DN300: min SG 1.2
+  //  - any welded fitting DN300 (315 OD) and larger: min SG 1.3 + compensating plates on those fittings
+  //  - any Side Access Manhole (SAM-710): min SG 1.5 + compensating plate
+  //  - stored contents heavier than that: the next SG rating strictly above the contents SG; above the top rating -> Engineering
+  //  - a quoted SG below the minimum is drawn at the minimum with a WARN so the rep updates the proposal
+  const WELDED = ['stub', 'roof_stub', 'thread'];
+  const COMP_OD = 315;
+  function sgRequired(JOB, T) {
+    if (T.water) return null;
+    const rates = Object.keys(T.weights || {}).map(Number).filter(isFinite).sort((a, b) => a - b);
+    const fit = (JOB.fittings || []), why = [];
+    let min = 1.2;
+    const big = fit.filter(f => WELDED.includes(f.type) && Number(f.od) >= COMP_OD);
+    if (big.length) { min = Math.max(min, 1.3); why.push(`welded fitting DN300 or larger (${big.map(f => f.tag).join(', ')}) - min SG 1.3 with compensating plates`); }
+    const sam = fit.filter(f => f.type === 'sam710' || /SAM-?710/i.test(String(f.code || '') + ' ' + String(f.desc || '')));
+    if (sam.length) { min = Math.max(min, 1.5); why.push(`Side Access Manhole SAM-710 (${sam.map(f => f.tag).join(', ')}) - min SG 1.5 with compensating plate`); }
+    let req = min;
+    const c = Number(JOB.contents_sg);
+    if (JOB.contents_sg != null && JOB.contents_sg !== '' && isFinite(c)) {
+      const next = rates.find(r => r > c + 1e-9);
+      if (next == null) return {req: null, min, why, rates, over: c};
+      if (next > req) { req = next; why.push(`contents SG ${c} - next rating up is SG ${next}`); }
+    }
+    return {req, min, why, rates, big, sam};
+  }
+  function sgCheck(JOB, T, say, stop) {
+    const r = sgRequired(JOB, T); if (!r) return;
+    if (r.req == null) stop(`Contents SG ${r.over} is at or above the ${T.model}'s top rating (SG ${r.rates[r.rates.length - 1]}) - refer to Engineering (Gareth) for the tank selection.`);
+    if (r.rates.length && !r.rates.includes(r.req)) stop(`The ${T.model} isn't made in SG ${r.req} (ratings: ${r.rates.join(', ')}) - needed for: ${r.why.join('; ')}. Pick a different tank or ask Engineering.`);
+    if (JOB.sg_quoted == null) JOB.sg_quoted = JOB.sg;   // layout() can run more than once on the same job (check, then build)
+    const q = Number(JOB.sg_quoted);
+    if (!isFinite(q) || q < r.req - 1e-9) {
+      JOB.sg = String(r.req);
+      say('WARN', `SG ${JOB.sg_quoted} quoted, but ${r.why.join('; ') || 'the IT range minimum is SG 1.2'}. Drawn at SG ${r.req} - update the proposal to ${T.model}${r.req}${r.big && r.big.length ? ' and note the compensating plates on the tank line' : ''}.`);
+    }
+    if (r.sam && r.sam.length) stop(`The SAM-710 side access manhole isn't in the drawing library yet (needs SG 1.5 and a compensating plate) - ask Bradyn for its dimensions, photo and EXO code.`);
+  }
   function layout(JOB, pack) {
     FS = 1; pack = standPack(pack, JOB);
     const T = pack.model, msgs = [], SPACING = [];
@@ -266,6 +309,7 @@
     const R = T.R, Z_WALL = T.z_wall, SH = T.shape === 'slim' ? slimShape(T) : null;
     const wd = (a, b) => SH ? SH.chord(a, b) : angd(a, b) * RAD * R;   // distance along the wall between two bearings
     if (!String(T.status || 'ready').startsWith('ready')) stop(`${T.model} model data is ${T.status} - tell the user what is needed.`);
+    sgCheck(JOB, T, say, stop);
     const W_KG = (T.weights || {})[String(JOB.sg)];
     if (T.water && T.weights && W_KG == null) stop(`${T.model} is a water tank, SG 1.0 only. For SG ${JOB.sg} use the ${T.it_equiv ? T.it_equiv + ' (same moulding, industrial range)' : 'IT range'} - check the proposal / ask the user.`);
     if (T.weights && W_KG == null) stop(`SG ${JOB.sg} is not on the ${T.model} GA (SGs: ${Object.keys(T.weights).join(', ')}) - check the proposal / ask the user.`);
@@ -279,6 +323,7 @@
     const ROOF = FIT.filter(n => n.type === 'lid');
     FIT.filter(n => !NOZ.includes(n) && !ROOF.includes(n)).forEach(n => say('STOP', `${n.tag}: fitting type '${n.type}' is not in the library - ask the user for details.`));
     for (const n of NOZ) { try { [n.stack, n.face, n.fr] = stackFor(n); } catch (e) { say('STOP', `${n.tag}: ${e.message} - ask the user.`); } }
+    NOZ.forEach(n => { n.comp = !T.water && WELDED.includes(n.type) && Number(n.od) >= COMP_OD; });   // compensating plate (noted, not drawn yet)
     if (!ROOF.length) say('STOP', 'A manhole (type "lid") is required on every drawing.');
     // water tanks (RT, JRR, RTS) never take extrusion welded fittings (Bradyn 23/11/2026)
     if (T.water) NOZ.filter(n => ['stub', 'thread', 'roof_stub'].includes(n.type)).forEach(n => say('STOP', `${n.tag}: extrusion welded fittings (stub flanges and thread adaptors) can't go on the ${T.model} water tank - use a brass tank flange, or the ${T.it_equiv || 'IT range'} if extrusion welded fittings are needed.`));
@@ -746,8 +791,8 @@
       if (close) doc.close();
       if (lwv && fill != null) doc.fillStroke(); else if (fill != null) doc.fill(); else doc.stroke();
     }
-    const bubble = (x, y, tag, r = 3.0) => { circle(x, y, r, 0.4, ORANGE, ORANGE); text(x, y - 1.05, tag, 6.2, FB, WHITE, 'c'); };
-    const leader = (x1, y1, x2, y2) => { line(x1, y1, x2, y2, 0.25, ORANGE); circle(x1, y1, 0.45, 0, ORANGE, ORANGE); };
+    const bubble = (x, y, tag, r = 3.0) => { circle(x, y, r, 0.3, BLUE, WHITE); text(x, y - 1.05, tag, 6.4, F, BLUE, 'c'); };
+    const leader = (x1, y1, x2, y2) => { line(x1, y1, x2, y2, 0.2, BLUE); };
     function arrow(x, y, ang, size = 1.6, col = DIM) {
       const a = ang * RAD, c = Math.cos(a), s = Math.sin(a);
       poly([[x, y], [x - size * c + 0.5 * size * s, y - size * s - 0.5 * size * c], [x - size * c - 0.5 * size * s, y - size * s + 0.5 * size * c]], 0.1, col, col);
@@ -820,11 +865,100 @@
     if (!doc) { doc = new env.jsPDF({orientation: 'landscape', unit: 'mm', format: [W, H], compress: true}); if (env.multi) env.doc = doc; }
     else doc.addPage([W, H], 'landscape');
     if (!doc.__coercoFonts) {
-      doc.addFileToVFS('LiberationSans-Regular.ttf', env.fonts.regular); doc.addFont('LiberationSans-Regular.ttf', 'Arial', 'normal');
-      doc.addFileToVFS('LiberationSans-Bold.ttf', env.fonts.bold); doc.addFont('LiberationSans-Bold.ttf', 'Arial', 'bold');
+      doc.addFileToVFS('GA-Regular.ttf', env.fonts.regular); doc.addFont('GA-Regular.ttf', 'Arial', 'normal');
+      doc.addFileToVFS('GA-Bold.ttf', env.fonts.bold); doc.addFont('GA-Bold.ttf', 'Arial', 'bold');
       doc.__coercoFonts = true;
     }
     return doc;
+  }
+  // ------------------------------------------------------------------ Coerco drafting template (v2.0, 02/12/2026)
+  // Copied from Engineering's SolidWorks A3 GA template (73532-GA-001, 74043-GA-001 etc.): zone-grid border A-H / 1-6,
+  // title block along the bottom (approval, revisions, finish/material, tolerances, logo + proprietary note, scale/sheet/
+  // projection, drawn/checked/approved, client/project/description/part no./drawing no./weight/revision). Values in blue.
+  const TB_TOP = 48.6, FR_IN = [10, 12.6, 410, 287.1];
+  const initials = s => String(s || '').trim().split(/[\s.]+/).filter(Boolean).map(w => w[0].toUpperCase()).join('').slice(0, 3);
+  function draftSheet(P, env, o) {
+    const {doc, line, rect, text, yy, fitText, circle, poly} = P, F = 'normal', FB = 'bold';
+    const [x0, y0, x1, y1] = FR_IN;
+    rect(5, 7.7, 410, 284.4, 0.35, BLACK); rect(x0, y0, x1 - x0, y1 - y0, 0.5, BLACK);
+    'ABCDEFGH'.split('').forEach((c, i) => {
+      const xc = 35 + 50 * i;
+      text(xc, 288.4, c, 11, F, BLACK, 'c'); text(xc, 8.9, c, 11, F, BLACK, 'c');
+      if (i) { line(10 + 50 * i, y1, 10 + 50 * i, 292.1, 0.25, BLACK); line(10 + 50 * i, 7.7, 10 + 50 * i, y0, 0.25, BLACK); }
+    });
+    const rowH = (y1 - y0) / 6;
+    for (let j = 0; j < 6; j++) {
+      const yc = y1 - rowH * (j + 0.5);
+      text(7.5, yc - 1.4, String(j + 1), 11, F, BLACK, 'c'); text(412.5, yc - 1.4, String(j + 1), 11, F, BLACK, 'c');
+      if (j) { const yl = y1 - rowH * j; line(5, yl, x0, yl, 0.25, BLACK); line(x1, yl, 415, yl, 0.25, BLACK); }
+    }
+    // ---- title block
+    const T0 = y0, T1 = TB_TOP, lwT = 0.25;
+    line(x0, T1, x1, T1, 0.5, BLACK);
+    for (const x of [74.7, 182.7, 222.1, 279.2, 306.2, 316.6, 333.2]) line(x, T0, x, T1, x === 74.7 || x === 182.7 || x === 222.1 || x === 279.2 || x === 333.2 ? 0.35 : lwT, BLACK);
+    // approval
+    [['APPROVED', 12.0], ['REVISE', 34.5], ['REJECTED', 52.4]].forEach(([lab, x]) => { circle(x + 2.2, 41.6, 2.2, 0.25, BLACK); text(x + 4.8, 40.4, lab, 8, F, BLACK); });
+    [['BY:', 33.5, 18], ['COMP.:', 27.3, 24], ['DATE:', 21.3, 22], ['SIGN.:', 15.1, 22.4]].forEach(([lab, y, xs]) => { text(12.4, y - 1.2, lab, 8, F, BLACK); line(xs, y - 0.3, 72.6, y - 0.3, 0.25, BLACK); });
+    // revisions
+    line(74.7, 44.6, 222.1, 44.6, lwT, BLACK); line(74.7, 36.6, 222.1, 36.6, lwT, BLACK);
+    for (const y of [40.6, 32.6, 28.6, 24.6, 20.6, 16.6]) line(74.7, y, 182.7, y, lwT, BLACK);
+    for (const x of [81.2, 147.7, 154.7, 161.6, 168.7]) line(x, T0, x, 44.6, lwT, BLACK);
+    text(128.7, 45.6, 'REVISIONS', 6, F, BLACK, 'c');
+    [['REV.', 78], ['DESCRIPTION', 114.5], ['BY', 151.2], ['CHK', 158.2], ['APV', 165.2], ['DATE', 175.7]].forEach(([s, x]) => text(x, 41.6, s, 6, F, BLACK, 'c'));
+    const revs = (o.revisions && o.revisions.length ? o.revisions : [[o.rev, 'ISSUED FOR APPROVAL', o.date]]).slice(-7);
+    revs.forEach(([rv, what, dt, by], i) => {
+      const yb = 37.6 - 4 * i;
+      text(78, yb, rv, 6, F, BLUE, 'c'); fitText(114.5, yb, String(what).toUpperCase(), 64, 6, F, BLUE, 'c');
+      text(151.2, yb, by || o.drawn_init || '', 6, F, BLUE, 'c'); text(175.7, yb, dt || '', 6, F, BLUE, 'c');
+    });
+    // finish / material / tolerances
+    text(183.4, 45.6, 'FINISH:', 5.8, F, BLACK); fitText(191.8, 45.6, String(o.finish || 'TO BE CONFIRMED').toUpperCase(), 30, 5.8, F, BLUE);
+    text(183.4, 41.6, 'MATERIAL:', 5.8, F, BLACK); fitText(195.6, 41.6, String(o.material || 'LLDPE').toUpperCase(), 26, 5.8, F, BLUE);
+    text(202.4, 33.5, 'TOLERANCES IF NOT SPECIFIED', 5.2, F, BLACK, 'c'); text(202.4, 31.4, '(COARSE SERIES, METALS)', 5.2, F, BLACK, 'c');
+    line(182.7, 30.5, 222.1, 30.5, lwT, BLACK);
+    text(183.5, 28.1, 'LINEAR:', 5.2, F, BLACK); text(206.4, 28.1, 'NOMINAL DIMENSION', 5.2, F, BLACK, 'c');
+    for (const y of [27.6, 24.6, 21.6, 18.6]) line(y === 18.6 ? 182.7 : 188.9, y, 222.1, y, 0.18, BLACK);
+    line(182.7, 18.6, 222.1, 18.6, 0.18, BLACK);
+    const tc = [188.9, 194.4, 199.9, 205.4, 210.9, 216.4, 221.9];
+    tc.slice(0, -1).forEach(x => line(x, 18.6, x, 27.6, 0.18, BLACK));
+    text(183.3, 25.3, 'OVER', 5.2, F, BLACK); text(184.4, 22.3, 'TO', 5.2, F, BLACK); text(183.5, 19.4, 'TOL.', 5.2, F, BLACK);
+    [['6', '30', '±0.5'], ['30', '120', '±0.8'], ['120', '400', '±1.2'], ['400', '1000', '±2.0'], ['1000', '6000', '±3.0'], ['6000', '', '±5.0']].forEach(([a, b, t], i) => {
+      const xc = (tc[i] + tc[i + 1]) / 2; text(xc, 25.3, a, 5.2, F, BLACK, 'c'); if (b) text(xc, 22.3, b, 5.2, F, BLACK, 'c'); text(xc, 19.4, t, 5.2, F, BLACK, 'c'); });
+    text(183.5, 16.2, 'ANGULAR:', 5.2, F, BLACK); text(188, 13.3, 'FORMED: ±1°', 5.2, F, BLACK); text(205.9, 13.3, 'OTHER: ±0.5°', 5.2, F, BLACK);
+    // logo + proprietary note
+    if (env.logo) { const lw_ = 22, lh = lw_ * env.logo.h / env.logo.w; doc.addImage(env.logo.bytes, 'PNG', 223.3, yy(30.6 + lh / 2), lw_, lh, 'logo', 'FAST'); }
+    text(246.6, 44.3, 'PROPRIETARY &', 6, FB, BLACK); text(246.6, 41.9, 'CONFIDENTIAL', 6, FB, BLACK);
+    ['THIS DOCUMENT & ITS', 'CONTENTS ARE THE', 'PROPERTY OF COERCO, &', 'MUST NOT BE REPRODUCED,', 'COPIED OR OTHERWISE', 'COMMUNICATED, WHETHER',
+      'AS A WHOLE OR IN PART, TO', 'ANY THIRD PARTY WITHOUT', 'WRITTEN CONSENT FROM', 'COERCO.'].forEach((s, i) => text(246.6, 36.9 - 2.47 * i, s, 5.6, F, BLACK));
+    // scale / sheet / projection
+    line(279.2, 36.6, 333.2, 36.6, lwT, BLACK); line(279.2, 24.6, 333.2, 24.6, lwT, BLACK); line(288.2, 24.6, 288.2, T1, lwT, BLACK);
+    text(283.7, 43.2, 'SCALE', 6, F, BLACK, 'c'); text(283.7, 38.2, o.scale || 'NTS', 8, F, BLUE, 'c');
+    text(297.2, 43.2, 'DIMENSIONS IN', 6, F, BLACK, 'c'); text(297.2, 40.7, 'MM U.O.S.', 6, F, BLACK, 'c');
+    text(283.7, 29, 'A3', 10, F, BLACK, 'c'); text(297.2, 32, 'SHEET', 6, F, BLACK, 'c'); text(297.2, 28, String(o.sheet || '1 OF 1'), 7.2, F, BLUE, 'c');
+    { const cx = 286.5, cy = 18.6; circle(cx, cy, 3.4, 0.25, BLACK); circle(cx, cy, 1.9, 0.25, BLACK); line(cx - 5, cy, cx + 5, cy, 0.18, BLACK); line(cx, cy - 4.6, cx, cy + 4.6, 0.18, BLACK);
+      poly([[294.5, cy - 1.6], [294.5, cy + 1.6], [303.5, cy + 3.2], [303.5, cy - 3.2]], 0.25, BLACK); line(292.5, cy, 305, cy, 0.18, BLACK); }
+    // drawn / checked / approved
+    [['DWG BY', 'DWG DATE', 43.6, o.drawn_init, o.date], ['CHK BY', 'CHK DATE', 31.6, o.checked, o.checked_date], ['APV BY', 'APV DATE', 19.6, o.approved, o.approved_date]].forEach(([a, b, y, va, vb]) => {
+      text(311.4, y, a, 5.5, F, BLACK, 'c'); text(324.9, y, b, 5.5, F, BLACK, 'c');
+      if (va) text(311.4, y - 5, va, 7, F, BLUE, 'c'); if (vb) fitText(324.9, y - 5, vb, 15.5, 7, F, BLUE, 'c'); });
+    // client block
+    for (const y of [40.9, 33.1, 25.4, 19.0]) line(333.2, y, x1, y, lwT, BLACK);
+    line(343.3, 25.4, 343.3, T1, lwT, BLACK); line(395.4, T0, 395.4, 25.4, lwT, BLACK);
+    [['CLIENT', 43.8, o.client], ['PRO.', 36, o.project], ['DESCR.', 28.3, o.descr]].forEach(([k, y, v]) => {
+      text(338.2, y, k, 5.5, F, BLACK, 'c');
+      const lines = P.wrap(P.tokens(String(v || '').toUpperCase().replace(/&/g, '&amp;'), F), 64, 7);
+      if (lines.length > 1) { const l2 = P.wrap(P.tokens(String(v || '').toUpperCase().replace(/&/g, '&amp;'), F), 64, 6); P.drawLines(l2.slice(0, 2), 345.2, y + 3.4, 6, 6.6, BLUE); }
+      else fitText(345.2, y, String(v || '').toUpperCase(), 64, 7, F, BLUE);
+    });
+    text(335.9, 23.0, 'PART NO.', 5.5, F, BLACK); fitText(364.3, 19.8, String(o.part_no || ''), 50, 7, F, BLUE, 'c');
+    text(335.9, 16.5, 'DRAWING NO.', 5.5, F, BLACK); fitText(364.3, 13.6, String(o.drawing_no || ''), 50, 7, F, BLUE, 'c');
+    text(402.7, 23.0, 'WEIGHT(KG)', 5.5, F, BLACK, 'c'); text(402.7, 19.8, o.weight != null ? String(o.weight) : '', 7, F, BLUE, 'c');
+    text(402.7, 16.5, 'REVISION', 5.5, F, BLACK, 'c'); text(402.7, 13.6, String(o.rev || ''), 7, F, BLUE, 'c');
+  }
+  // system overview and spool sheets: their (older) content is drawn as before and scaled into the template's drawing area
+  function sysCTM(doc) {
+    const k = 72 / 25.4, sc = 0.92, tx = (420 - 404 * sc) / 2 - 8 * sc, ty = 50.5 - 34 * sc;
+    doc.saveGraphicsState(); doc.setCurrentTransformationMatrix(new doc.Matrix(sc, 0, 0, sc, tx * k, ty * k));
   }
   function approvalBox(P, ax, ay, aw, ah = 44) {
     const {rect, text, circle, line} = P, F = 'normal', FB = 'bold';
@@ -902,63 +1036,36 @@
     const F = 'normal', FB = 'bold', UID = env.uid = (env.uid || 0) + 1;
     if (!env.keepProps) doc.setProperties({title: `${(JOB.drawing_no || 'GA') + ' - '}${JOB.client} - ${JOB.tank_tag} ${T.model} GA - Rev ${JOB.rev}`, author: 'Coerco Pty Ltd'});
     const PEN = makePen(doc), {yy, lw, dash, line, style, rect, rrect, circle, ellipse, text, poly, bubble, leader, arrow, vdim, replay, pickScale, tokens, wrap, drawLines, para} = PEN;
-    // ---------------------------------------------------------------- frame / header
-    rect(6, 6, W - 12, H - 12, 0.6); rect(8, 8, W - 16, H - 16, 0.25);
-    text(12, 279, T.title, 17, FB, CHAR);
-    PEN.fitText(12, 271.5, `NOZZLE ARRANGEMENT  |  ${String(JOB.client).toUpperCase()}${JOB.site ? '  |  ' + String(JOB.site).toUpperCase() : ''}  |  ${String(JOB.tank_tag).toUpperCase()}`, 168, 9, FB, ORANGE);   // site optional (Bradyn 22/11/2026)
-    line(12, 268.5, 125, 268.5, 0.8, ORANGE);
-
-    // ---------------------------------------------------------------- notes
+    // ---------------------------------------------------------------- tank notes (drafting standard v2.0, 02/12/2026)
+    // short numbered TANK NOTES as on Engineering's GAs, plus the indicative-drawing line and anything specific to this job
     const qty = JOB.qty || 1;
-    const std = Object.assign({'TANK': [], 'INSTALLATION': [], 'MATERIAL & STANDARDS': []}, JOB.notes || {});
-    const cb = COL.colorbond ? ` (COLORBOND&reg; ${COL.colorbond}&reg;)` : '';
-    std.TANK = [T.desc_line].concat(JOB.site ? [`Site: ${JOB.site}.`] : []).concat([`Design specific gravity: SG ${JOB.sg}.  Colour: ${COL.coerco}${cb}.`])
-      .concat(W_KG ? [`Approx. empty tank weight: ${gc(W_KG)} kg (excl. fittings).`] : [])
-      .concat(T.stand ? [`Supplied on a hot dip galvanised steel frame, ${T.stand.kind === 'raised' ? 'raised' : 'on ground'} (${T.stand.code}, approx. ${gc(T.stand.weight)} kg)${LIFT ? `: tank base ${gc(LIFT)} mm above ground` : ''}.`] : [])
-      .concat(T.cone ? ['Side wall fittings only between the top of the cone and the top of the wall; bottom outlet as moulded.'] : []).concat(std.TANK);
+    const capL = (String(T.title || '').match(/([\d,]+)\s*LITRE/i) || [])[1];
+    const NOTES = [];
+    if (capL) NOTES.push(`NOMINAL TANK VOLUME IS ${capL} Li.`);
+    if (W_KG) NOTES.push(`TANK EMPTY MASS IS ${gc(W_KG)} KG.`);
+    NOTES.push(T.water ? 'TANK WAS DESIGNED & MANUFACTURED IN ACCORDANCE WITH AS 4766. SG 1.0 WATER TANK.' : 'TANK WAS DESIGNED & MANUFACTURED IN ACCORDANCE WITH AS 4766.');
+    if (!T.water) NOTES.push(`TANK S.G. VALUE IS ${JOB.sg}`);
+    if (T.stand) NOTES.push(`SUPPLIED ON A HOT DIP GALVANISED STEEL FRAME, ${T.stand.kind === 'raised' ? 'RAISED' : 'ON GROUND'} (${T.stand.code})${LIFT ? `: TANK BASE ${gc(LIFT)} MM ABOVE GROUND` : ''}.`);
     const rigid = !T.water || NOZ.some(n => ['stub', 'thread', 'roof_stub'].includes(n.type));
-    std.INSTALLATION = std.INSTALLATION.filter(l => !/bellows|supported independently/i.test(l)).concat(rigid ? [
-      'Rubber bellows must be used when connecting rigid piping, valving or instrumentation to any tank connection.',
-      'All piping, valving and instrumentation to be supported independently of the tank.'] : []);
-    if (T.water) {
-      // water tanks (RT / JRR / RTS): standards as on the tank's own GA; WaterMark line dropped once a non-WaterMark fitting is added (Bradyn 23/11/2026)
-      const wm = NOZ.every(n => ['brass', 'overflow'].includes(n.type));
-      std['MATERIAL & STANDARDS'] = WATER_NOTES.concat(wm ? ['Only WaterMark certified (AS 4796:2016 &amp; AS 3688:2016) fittings are used on this tank.'] : [])
-        .concat([isStdFitout(JOB, T) ? "This drawing details Coerco's standard SG 1.0 water tank fitout." : 'SG 1.0 water tank, fitted out as scheduled on this drawing.']);
-    }
-    if (T.slings) std.INSTALLATION = std.INSTALLATION.filter(l => !l.toLowerCase().includes('sling')).concat([
-      `Tank${qty > 1 ? 's' : ''} supplied pre-slung with ${T.slings} round lifting slings${qty > 1 ? ' per tank' : ''} for safe unloading.`]);
-    const tables = [...new Set(NOZ.filter(n => (n.type === 'stub' || n.type === 'roof_stub') && !n.spigot).map(n => n.table))].sort();
-    let general = ['<b>Indicative drawing only. Exact nozzle heights may vary.</b> ' + (FS > 1.01 ? `Fittings shown enlarged (x${g(FS)}) for clarity, not to scale.` : 'Fittings drawn to scale.'),
-      (T.cone ? 'Nozzle heights to fitting centreline above the tank base (bottom of the cone).' : 'Nozzle heights to fitting centreline above tank base.') + (tables.length ? ' Backing ring drilling to ' + [tables.filter(t => t !== 'A').length ? 'AS 2129 Table ' + tables.filter(t => t !== 'A').join('/') : '', tables.includes('A') ? 'ANSI B16.5 Class 150' : ''].filter(Boolean).join(' and ') + '.' : ''),
-      "Orientations measured clockwise in plan from 0&deg; (12 o'clock). M1 at the tank's standard roof access position."];
-    if (ROT_NOTE) general.push(ROT_NOTE);
-    general = general.concat(SPACING.map(s => s.replace(/°/g, '&deg;'))).concat(JOB.extra_notes || []);
-    general.push('Dimensions in mm. Actual dimensions may vary slightly due to the shrinkage nature of polyethylene.');
-    let y = 264;
-    for (const [head, items] of Object.entries(std).concat([['GENERAL', general]])) {
-      if (!items.length) continue;
-      y -= para(12, y, 106, head, 7, 8.4, FB, CHAR) + 0.6;
-      for (const it of items) y -= para(12, y, 106, it, 6.3, 7.6, F, CHAR, '-') + 0.35;
-      y -= 1.2;
-    }
-    const notes_bottom = y, ELEV_TOP = 122;
-    if (notes_bottom < ELEV_TOP + 4) say('WARN', 'Notes run into the elevation band - shorten the notes.');
-    if (T.rsa_stamp ?? (T.range === 'IT')) {
-      const st = pack.img.stamp || env.stampC;
-      if (st) {
-        const ar = st.h / st.w; let sw = 108, sh = sw * ar; const room = notes_bottom - 3 - ELEV_TOP;
-        if (room < sh) { sw = Math.max(room, 20) / ar; sh = sw * ar; if (sw < 70) say('WARN', 'Little room for the RSA stamp - shorten the notes.'); }
-        doc.addImage(st.bytes, 'PNG', 12, yy(notes_bottom - 3), sw, sh, `stamp-${T.model}`, 'FAST');
-      }
-    }
+    if (rigid) NOTES.push('RUBBER BELLOWS MUST BE USED WHEN CONNECTING RIGID PIPING, VALVING, OR INSTRUMENTATION TO ANY TANK CONNECTION.',
+      'ALL PIPING, VALVING, & INSTRUMENTATION TO BE SUPPORTED INDEPENDENTLY OF THE TANK AND TANK CONNECTIONS.');
+    if (NOZ.some(n => n.comp)) NOTES.push(`COMPENSATING PLATES FITTED TO ALL WELDED NOZZLES DN300 & LARGER (${NOZ.filter(n => n.comp).map(n => n.tag).join(', ')}).`);
+    const idp = JOB.rio_tinto ? 'RIO' : (/^[CD]$/i.test(String(JOB.wind_region || '').trim()) ? String(JOB.wind_region).trim().toUpperCase() : null);
+    if (idp === 'RIO') NOTES.push('ID PLATE (SIGN-10-05) INCLUDING CERTIFIED DRY WEIGHT FITTED DURING MANUFACTURE.', 'SWL STICKERS (SIGN-10-03) FITTED TO ALL LIFTING LUGS.');
+    else if (idp) NOTES.push(`WIND REGION ${idp}: ID PLATE (SIGN-10-05) FITTED DURING MANUFACTURE.`);
+    if (ROT_NOTE) NOTES.push(ROT_NOTE.toUpperCase());
+    SPACING.forEach(s_ => NOTES.push(s_.toUpperCase()));
+    (JOB.extra_notes || []).forEach(s_ => NOTES.push(String(s_).toUpperCase()));
+    NOTES.push('NOZZLE HEIGHTS TO CENTRELINE ABOVE TANK BASE. INDICATIVE DRAWING ONLY. EXACT NOZZLE HEIGHTS MAY VARY.');
 
     // ---------------------------------------------------------------- top view
     // v1.19 layout (Bradyn 22/11/2026): approval moved into the title block, so the top view grows to ~120 mm across
-    const TOP_D = 120, s1 = pickScale(2 * R, [10, 15, 20, 25, 30, 40, 50, 60, 75, 100].map(s => s * TOP_D)) / TOP_D, S1 = 1 / s1;
-    const cx = 195, cy = 198, Rp = R * S1;
+    // v2.0: top view top-left as on Engineering's GAs (~85 mm across)
+    const TOP_D = 96, s1 = pickScale(2 * R, [10, 15, 20, 25, 30, 40, 50, 60, 75, 100].map(s => s * TOP_D)) / TOP_D, S1 = 1 / s1;
+    const cx = 124, cy = 224, Rp = R * S1;
     const pol = (r, ang) => [cx + r * S1 * Math.sin(ang * RAD), cy + r * S1 * Math.cos(ang * RAD)];
     if (SH) poly(SH.poly().map(([x, y_]) => [cx + x * S1, cy + y_ * S1]), 0, CHAR, TINT); else circle(cx, cy, Rp, 0, CHAR, TINT);
+    if (cy + HWV(0) * S1 + 14 > FR_IN[3] || cy - HWV(180) * S1 - 22 < 150) say('WARN', 'Top view is tight for the sheet - check the layout.');
     replay(pack.arr.top, x => cx + x * S1, v => cy + v * S1, 0.22);
     const segPoly = (ang, r0, r1, hw) => {
       const ux = Math.sin(ang * RAD), uy = Math.cos(ang * RAD), px = uy, py = -ux;
@@ -1023,17 +1130,10 @@
     }
     } LID = L.LID;
     const LABELS = [];
-    for (const [ang, lab, deg] of [[0, "12 O'CLOCK", '0°'], [90, "3 O'CLOCK", '90°'], [180, "6 O'CLOCK", '180°'], [270, "9 O'CLOCK", '270°']]) {
-      const [x, y_] = pol(RA(ang) + ([0, 180].includes(ang) ? 10.5 : 7.0) / S1, ang);
-      LABELS.push([x + (ang === 90 ? 5 : ang === 270 ? -5 : 0), y_ + (ang === 180 ? -2.5 : 0)]);
-      if (ang === 0) { text(x, y_ + 2.2, deg, 7.5, FB, CHAR, 'c'); text(x, y_ - 0.6, lab, 5.5, F, GREY, 'c'); }
-      else if (ang === 180) { text(x, y_ - 2.6, deg, 7.5, FB, CHAR, 'c'); text(x, y_ - 5.2, lab, 5.5, F, GREY, 'c'); }
-      else if (ang === 90) { text(x + 1, y_ + 0.2, deg, 7.5, FB, CHAR, 'l'); text(x + 1, y_ - 2.5, lab, 5.5, F, GREY, 'l'); }
-      else { text(x - 1, y_ + 0.2, deg, 7.5, FB, CHAR, 'r'); text(x - 1, y_ - 2.5, lab, 5.5, F, GREY, 'r'); }
-    }
-    for (const ang of [45, 135, 225, 315]) {
-      const [x1, y1] = pol(RA(ang) + 2.4 / S1, ang), [x2, y2] = pol(RA(ang) + 7.6 / S1, ang); line(x1, y1, x2, y2, 0.2, GREY);
-      const [x, y_] = pol(RA(ang) + 11.2 / S1, ang); text(x, y_ - 1, `${ang}°`, 6, F, GREY, 'c'); LABELS.push([x, y_]);
+    for (const ang of [0, 90, 180, 270]) {   // cardinal bearings in blue (Engineering's GAs)
+      const [x, y_] = pol(RA(ang) + ([0, 180].includes(ang) ? 9 : 8) / S1, ang);
+      LABELS.push([x, y_]);
+      text(x, y_ - 1.4, `${ang}°`, 8, F, BLUE, 'c');
     }
     { const ex = HWV(0) * S1, ey = HWV(90) * S1;
       line(cx, cy - ey - 4, cx, cy + ey + 4, 0.15, GREY, [4, 1, 1, 1]); line(cx - ex - 4, cy, cx + ex + 4, cy, 0.15, GREY, [4, 1, 1, 1]); }
@@ -1043,9 +1143,10 @@
     if (SH) text(cx, cy - HWV(90) * S1 - 15.5, `${pyround(SH.len)} x ${pyround(SH.wid)} O/A`, 6.5, FB, DIM, 'c');
     else{
       const [rx, ry_] = pol(RA(dia_b), dia_b); const sg = Math.sin(dia_b * RAD) < 0 ? -1 : 1, sv = Math.cos(dia_b * RAD) < 0 ? -1 : 1;
-      line(rx, ry_, rx + sg * 8, ry_ + sv * 8, 0.25, DIM); line(rx + sg * 8, ry_ + sv * 8, rx + sg * 21, ry_ + sv * 8, 0.25, DIM);
-      arrow(rx, ry_, Math.atan2(-sv, -sg) / RAD, 1.8);
-      text(rx + sg * (sg < 0 ? 20.5 : 9), ry_ + sv * 8 + 0.8, SH ? `${pyround(SH.len)} x ${pyround(SH.wid)} O/A` : `Ø${pyround(2 * R)} O/D`, 6.5, FB, DIM);
+      const lx = rx + sg * 10, ly = ry_ + sv * 10, lab = `Ø${pyround(2 * R)}`, wl = 17;
+      line(rx, ry_, lx, ly, 0.2, BLUE); line(lx, ly, lx + sg * wl, ly, 0.2, BLUE); arrow(rx, ry_, Math.atan2(-sv, -sg) / RAD, 1.8, BLUE);
+      text(lx + sg * wl / 2, ly + 1.2, lab, 8, F, BLUE, 'c'); text(lx + sg * wl / 2, ly - 3.6, 'TANK DIA', 8, F, BLUE, 'c');
+      LABELS.push([lx + sg * wl / 2, ly]);
     }
     const PLAN_B = [];
     for (const n of NOZ) {
@@ -1056,6 +1157,11 @@
       const best = cands.find(cd => score(cd) >= 8) || cands.reduce((p, q) => score(q) > score(p) ? q : p);
       const bx = tx + best[0] * ux + best[1] * vx, by = ty + best[0] * uy + best[1] * vy;
       PLAN_B.push([bx, by]); bubble(bx, by, n.tag);
+      if (n.bottom !== 'down' && n.type !== 'roof_stub' && ![0, 90, 180, 270].some(c => angd(c, n.bearing) < 0.5)) {   // bearing beside the bubble, as on Engineering's GAs
+        const dg = `${g(pyround(n.bearing))}°`, sx = Math.sin(n.bearing * RAD), sy = Math.cos(n.bearing * RAD);
+        if (Math.abs(sx) > 0.35) text(bx + (sx > 0 ? 3.9 : -3.9), by - 1.2, dg, 8, F, BLUE, sx > 0 ? 'l' : 'r');
+        else text(bx, by + (sy > 0 ? 4.2 : -6.6), dg, 8, F, BLUE, 'c');
+      }
       const Ln = Math.hypot(bx - tx, by - ty) || 1;
       leader(tx - 0.6 * Math.sin(a), ty - 0.6 * Math.cos(a), bx - 3 * (bx - tx) / Ln, by - 3 * (by - ty) / Ln);
     }
@@ -1064,10 +1170,11 @@
       for (const [tag, da, rr] of [[LID.tag, 0.6, LID.plan_r * 0.7], [LID.vent_tag, -0.6, 0.6]]) {
         if (!tag) continue;
         const bx = x + 11 * Math.sin(a + da), by = y_ + 11 * Math.cos(a + da); bubble(bx, by, tag);
+        if (tag === LID.tag && ![0, 90, 180, 270].some(c => angd(c, LID.bearing) < 0.5)) { const sx = Math.sin(a + da); text(bx + (sx >= 0 ? 3.9 : -3.9), by - 1.2, `${g(LID.bearing)}°`, 8, F, BLUE, sx >= 0 ? 'l' : 'r'); }
         leader(x + rr * Math.sin(a + da), y_ + rr * Math.cos(a + da), bx - 2.6 * Math.sin(a + da), by - 2.6 * Math.cos(a + da));
       }
     }
-    text(124, 139, 'TOP VIEW', 9, FB, CHAR, 'l'); text(124, 135.7, `SCALE 1:${g(s1)}`, 6, F, GREY, 'l');
+    text(cx, cy - HWV(0) * S1 - 20, 'TOP VIEW', 15, FB, BLUE, 'c');
 
     // ---------------------------------------------------------------- schedule
     const conn = n => {
@@ -1086,46 +1193,66 @@
     const projOf = n => (n.type === 'stub' || n.type === 'roof_stub') ? g(n.proj) : n.type === 'brass' ? g(n.proj) : n.type === 'thread' ? '100' : n.type === 'overflow' ? '68' : '-';
     const connShort = n => (n.type === 'stub' || n.type === 'roof_stub') && n.spigot ? `Pipe spigot ${n.od}mm X ${SPIGOT_LEN}mm` : (n.type === 'stub' || n.type === 'roof_stub') ? `${ringName(n.table)} flange (${(n.finish || 'galv') === 'galv' ? 'galv' : 'SS'})` : conn(n);
     const natural = (a, b) => String(a.tag).localeCompare(String(b.tag), undefined, {numeric: true});
+    // v2.0 schedule: Engineering's columns and wording (NOZZLE | FLANGE DN | SPIGOT O.D. | CONNECTION SUBSCRIPTION | SERVICE
+    // DESCRIPTION | HEIGHT | POS'N | PROJ'N | RED PEN MARK-UPS), upper case, black on white, red mark-up header
+    const fin = n => (n.finish || 'galv') === 'galv' ? 'GALV' : 'SS';
+    const connD = n => {
+      if (n.conn) return String(n.conn).toUpperCase();
+      const cp = n.comp ? ' w/ COMPENSATING PLATE' : '';
+      if ((n.type === 'stub' || n.type === 'roof_stub') && n.spigot) return `HDPE PIPE SPIGOT ${n.od} X ${SPIGOT_LEN} (PLAIN END)${cp}`;
+      if (n.type === 'stub' || n.type === 'roof_stub') return `${n.table === 'A' ? 'ANSI 150' : `TABLE '${n.table}'`} FLANGE (${fin(n)})${cp}`;
+      if (n.type === 'brass') { const d = BRASS_DIM[n.size]; return `${n.finish === 'stainless' ? '316 SS' : 'BRASS'} TANK FLANGE (${d[4]} MALE)`; }
+      if (n.type === 'overflow') return 'PVC MESH OVERFLOW';
+      if (n.type === 'thread') return `PE WELDED ${THREAD[n.od][0]} ${(n.gender || 'male') === 'male' ? 'MALE' : 'FEMALE'} BSP ADAPTOR${cp}`;
+      if (n.type === 'level_gauge') return 'TAL-10 LIQUIDATOR';
+      return 'MANUFACTURER STD';
+    };
+    const flDN = n => (n.type === 'stub' || n.type === 'roof_stub' || n.type === 'thread') ? g(STUB[n.od][0]) : n.type === 'brass' || n.type === 'overflow' ? g(n.size) : '-';
+    const projD = n => n.type === 'level_gauge' ? '-' : (n.type === 'stub' || n.type === 'roof_stub' || n.type === 'brass') && n.proj != null ? g(pyround(n.proj)) : n.type === 'thread' ? '100' : n.type === 'overflow' ? '68' : '-';
     const rows = NOZ.slice().sort(natural).map(n => {
-      const hgt = n.bottom === 'down' ? 'Bottom, pointing down' : n.bottom === 'side' ? `${g(n.z)} (bottom of cone)` : n.type === 'level_gauge' ? 'Full height' : n.type === 'roof_stub' ? `On roof (R${g(n.r)})` : n.height === 'ToT' ? `Roof pad ${g(n.z)}`
-        : n.height_note === 'top of side wall' ? `${g(n.z)} (top of wall)` : `${g(n.z)}`;
-      return [n.tag, dnOf(n), ['stub', 'thread', 'roof_stub'].includes(n.type) ? g(n.od) : '-', connShort(n), service(n), hgt, n.bottom === 'down' ? 'Centre' : `${g(pyround(n.bearing))}°`, projOf(n), ''];
+      const hgt = n.bottom === 'down' ? 'BOTTOM' : n.type === 'level_gauge' ? '-' : n.type === 'roof_stub' || n.height === 'ToT' ? 'ON ROOF' : g(pyround(n.z));
+      return [n.tag, flDN(n), ['stub', 'thread', 'roof_stub'].includes(n.type) ? g(n.od) : '-', connD(n), String(service(n)).toUpperCase(), hgt,
+        n.bottom === 'down' ? 'CENTRE' : `${g(pyround(n.bearing))}°`, projD(n), ''];
     });
     for (const LID of LIDALL) {
-      rows.push([LID.tag, `${LID.lid}mm`, '-', LID.upgrade ? 'Upgrade lid' : 'Manufacturer std', LID === L.LID ? 'Manhole' : 'Extra manhole', 'Roof', `${g(LID.bearing)}°`, '-', '']);
-      if (LID.vent_tag) rows.push([LID.vent_tag, '100mm', '-', 'Manufacturer std', `Cowl vent in ${LID.tag}`, 'Roof', `In ${LID.tag}`, '-', '']);
+      rows.push([LID.tag, g(LID.lid), '-', LID.vent_tag ? 'VENTED SCREW LID AND RING ASSEMBLY' : 'MANUFACTURER STD', LID === L.LID ? 'MANHOLE' : 'MANHOLE (EXTRA)', 'ON ROOF', `${g(LID.bearing)}°`, '-', '']);
+      if (LID.vent_tag) rows.push([LID.vent_tag, '100', '-', `WEATHERPROOF VENT COWL (IN ${LID.tag})`, 'VENT', 'ON ROOF', `${g(LID.bearing)}°`, '-', '']);
     }
-    const tw = [8, 14, 11, 27, 24, 18, 12, 10, 18], TW = tw.reduce((a, b) => a + b, 0), tx = 410 - TW;
-    const PADV = 1.4 * PT, PADH = 1.5 * PT;
-    const all = [['TAG', 'FLANGE DN', 'SPIGOT OD', 'CONNECTION', 'SERVICE', 'HEIGHT (CL)', 'ORIENT.', "PROJ'N", 'RED PEN MARK-UPS']].concat(rows);
-    const cellSpec = (i, j) => i === 0 ? [5.2, 6.2, FB, j === 8 ? '#FF6B5B' : WHITE] : j === 0 ? [7, 8, FB, ORANGE] : [6, 7, F, CHAR];
-    const laid = all.map((row, i) => row.map((v, j) => { const [sz, ld, fn] = cellSpec(i, j); const ls = wrap(tokens(String(v).replace(/&/g, '&amp;'), fn), tw[j] - 2 * PADH, sz); return {ls, h: ls.length * ld * PT}; }));
-    const rh = laid.map(r => Math.max(...r.map(c => c.h)) + 2 * PADV);
+    const tw = [12.9, 14.9, 15.3, 36.6, 23.5, 15.6, 16.5, 12.3, 18.7], TW = tw.reduce((a, b) => a + b, 0), tx = 243.5, ST = FR_IN[3];
+    const PADV = 1.2, HDR = 8.0, ROWMIN = 8.2;
+    const all = [['NOZZLE', 'FLANGE DN', 'SPIGOT O.D.', 'CONNECTION SUBSCRIPTION', 'SERVICE DESCRIPTION', 'HEIGHT', "POS'N", "PROJ'N", 'RED PEN MARK-UPS']].concat(rows);
+    const cellSpec = (i, j) => i === 0 ? [7, 7.6, F, j === 8 ? RED : BLACK] : [7, 7.6, F, BLACK];
+    const laid = all.map((row, i) => row.map((v, j) => { const [sz, ld, fn] = cellSpec(i, j); const ls = wrap(tokens(String(v).replace(/&/g, '&amp;'), fn), tw[j] - 1.6, sz); return {ls, h: ls.length * ld * PT}; }));
+    const rh = laid.map((r, i) => Math.max(i === 0 ? HDR : ROWMIN, Math.max(...r.map(c => c.h)) + 2 * PADV));
     const th = rh.reduce((a, b) => a + b, 0);
-    text(tx, 266, 'NOZZLE & FITTING SCHEDULE  -  ' + String(JOB.tank_tag).toUpperCase() + (qty > 1 ? `  (PER TANK, ${qty} OFF)` : ''), 8, FB, CHAR);
-    line(tx, 264.2, 410, 264.2, 0.8, ORANGE);
     {
-      let top = 262;
+      let top = ST;
       laid.forEach((row, i) => {
-        const bg = i === 0 ? CHAR : (i % 2 ? WHITE : ZEBRA);
-        rect(tx, top - rh[i], TW, rh[i], 0, CHAR, bg);
         let x = tx;
         row.forEach((cell, j) => {
-          const [sz, ld, , col] = cellSpec(i, j);
-          const t0 = top - (rh[i] - cell.h) / 2;
-          drawLines(cell.ls, x + PADH, t0, sz, ld, col);
+          const [sz, ld, , col] = cellSpec(i, j), t0 = top - (rh[i] - cell.h) / 2;
+          cell.ls.forEach((l, li) => { const w_ = l.reduce((a, t) => a + t.ww, 0); let cx_ = x + (tw[j] - w_) / 2; const by = t0 - sz * 0.905 * PT - li * ld * PT; for (const t of l) { text(cx_, by, t.w, sz, t.font, col); cx_ += t.ww; } });
           x += tw[j];
         });
         top -= rh[i];
       });
-      // grid
-      let x = tx; doc.setDrawColor(GREY); lw(0.25);
-      for (let j = 1; j < tw.length; j++) { x += tw[j - 1]; doc.line(x, yy(262), x, yy(262 - th)); }
-      let t = 262; for (let i = 0; i < rh.length - 1; i++) { t -= rh[i]; doc.line(tx, yy(t), tx + TW, yy(t)); }
-      rect(tx, 262 - th, TW, th, 0.6, CHAR);
+      let x = tx; doc.setDrawColor(BLACK); lw(0.25);
+      for (let j = 1; j < tw.length; j++) { x += tw[j - 1]; doc.line(x, yy(ST), x, yy(ST - th)); }
+      let t = ST; for (let i = 0; i < rh.length; i++) { t -= rh[i]; doc.line(tx, yy(t), tx + TW, yy(t)); }
+      doc.line(tx, yy(ST), tx, yy(ST - th));
     }
-    const sched_bottom = 262 - th;
-    if (sched_bottom < 180) say('WARN', 'Schedule is long - isometric squeezed.');
+    const sched_bottom = ST - th;
+    // QTY + numbered TANK NOTES under the schedule (blue, upper case)
+    let ny = sched_bottom - 12;
+    text(246.2, ny, `QTY = ${qty}`, 18, FB, BLUE);
+    ny -= 8;
+    text(246.2, ny, 'TANK NOTES:', 8, F, BLUE); line(246.2, ny - 0.7, 246.2 + PEN.doc.getTextWidth('TANK NOTES:'), ny - 0.7, 0.2, BLUE);
+    ny -= 1.6;
+    NOTES.forEach((nt, i) => {
+      text(246.2, ny - 7.6 * 0.905 * PT, `${i + 1}.`, 7.6, F, BLUE);
+      const ls = wrap(tokens(nt.replace(/&(?![a-z#]+;)/g, '&amp;'), F), 158, 7.6); drawLines(ls, 251.2, ny, 7.6, 10.5, BLUE); ny -= ls.length * 10.5 * PT + 0.4;
+    });
+    const notes_bottom = ny;
 
     // ---------------------------------------------------------------- iso (recoloured) + approval
     const mist = findColour(env.colours, 'MSG').hex;
@@ -1136,12 +1263,14 @@
     if (!SH) try { isoFit = isoFittings(T, NOZ, T.cone ? [] : LIDALL, ROOF_SLOPE, pack.arr.sky, pack.img.iso.w, pack.img.iso.h); }
     catch (err) { say('WARN', `Fittings could not be drawn on the isometric view (${err.message}).`); }
     if (!isoFit && !T.iso_cam && !SH && !T.cone) say('WARN', `${T.model} has no isometric camera yet - isometric view shown without fittings.`);
-    const pw = pack.img.iso.w, ph = pack.img.iso.h, ISO_BOT = 132;
+    const pw = pack.img.iso.w, ph = pack.img.iso.h, ISO_BOT = 60;   // v2.0: perspective view bottom-right, under the notes
     const ux0 = Math.min(0, isoFit ? isoFit.x : 0), uy0 = Math.min(0, isoFit ? isoFit.y : 0);
     const ux1 = Math.max(pw, isoFit ? isoFit.x + isoFit.width : pw), uy1 = Math.max(ph, isoFit ? isoFit.y + isoFit.height : ph);
-    const boxW = 410 - tx - 2, boxH = Math.max(sched_bottom - 6 - ISO_BOT, 34);
+    const ISO_X0 = 266, ISO_X1 = 402, isoTopY = Math.min(notes_bottom - 6, 200);
+    const boxW = ISO_X1 - ISO_X0, boxH = Math.min(Math.max(isoTopY - ISO_BOT, 34), 100);
+    if (isoTopY - ISO_BOT < 50) say('WARN', 'Schedule and notes are long - perspective view squeezed.');
     const pxmm = Math.min(boxW / (ux1 - ux0), boxH / (uy1 - uy0));
-    const uW = (ux1 - ux0) * pxmm, uH = (uy1 - uy0) * pxmm, uTop = sched_bottom - 6, uLeft = tx + (410 - tx - uW) / 2;
+    const uW = (ux1 - ux0) * pxmm, uH = (uy1 - uy0) * pxmm, uTop = ISO_BOT + 4 + Math.min(isoTopY - ISO_BOT - 4, uH + (isoTopY - ISO_BOT - uH) * 0.35), uLeft = ISO_X0 + (boxW - uW) / 2;
     const iso_w = pw * pxmm, ih = ph * pxmm, ix = uLeft - ux0 * pxmm, picTop = uTop + uy0 * pxmm, iso_y = picTop - ih;
     doc.addImage(isoBytes, 'PNG', ix, yy(picTop), iso_w, ih, `iso-${UID}`, 'FAST');
     if (isoFit) doc.addImage(pngRGBA(isoFit.data, isoFit.width, isoFit.height), 'PNG', ix + isoFit.x * pxmm, yy(picTop) + isoFit.y * pxmm, isoFit.width * pxmm, isoFit.height * pxmm, `isofit-${UID}`, 'FAST');
@@ -1158,11 +1287,11 @@
         let xl, yl;
         if (front) {   // tick out from the base, label beyond it
           const [x0, y0] = toPage([R * 1.04 * sb, R * 1.04 * cb, zG]), [x1, y1] = toPage([R * 1.14 * sb, R * 1.14 * cb, zG]);
-          line(x0, y0, x1, y1, 0.3, DIM); [xl, yl] = toPage([R * 1.3 * sb, R * 1.3 * cb, zG]);
+          line(x0, y0, x1, y1, 0.25, BLUE); [xl, yl] = toPage([R * 1.24 * sb, R * 1.24 * cb, zG]);
         } else { [xl, yl] = toPage([R * 1.05 * sb, R * 1.05 * cb, (T.z_tot || Z_TOT)]); yl = Math.min(yl + 3, picTop - 2.5); }   // behind the tank: at the back rim, kept inside the picture (the schedule is above)
         const lbl = `${b}°`, wl = lbl.length * 1.35 + 1.2;
         rect(xl - wl / 2, yl - 1.6, wl, 3.2, 0, '#FFFFFF', '#FFFFFF');
-        text(xl, yl - 1.0, lbl, 5.2, FB, front ? DIM : GREY, 'c');
+        text(xl, yl - 1.0, lbl, 5.6, F, front ? BLUE : GREY, 'c');
         isoMarks = Math.min(isoMarks === false ? 1e9 : isoMarks, yl - 2);
       }
       for (const n of NOZ) {
@@ -1171,17 +1300,50 @@
         const off = angd(n.bearing, cam.az);
         if (Math.abs(off - 90) <= 25) say('WARN', `${n.tag} (${g(pyround(n.bearing))}°) sits on the edge of the isometric picture, so it can look like it sticks out sideways part-way up the wall. The plan view and elevations show its true position - the 0/90/180/270 markers on the isometric help the client read it.`);
       }
+      // v2.0: nozzle and manhole tags on the perspective view in blue text (as on Engineering's GAs), front-facing fittings only
+      if (isoFit) {
+        const TAGS = [];
+        const put = (p3, tag) => { const [x, y_] = toPage(p3); let tx_ = x + 1.2, ty_ = y_ + 1.6;
+          for (let k = 0; k < 6 && TAGS.some(([qx, qy]) => Math.abs(qx - tx_) < 5 && Math.abs(qy - ty_) < 3); k++) ty_ += 3;
+          TAGS.push([tx_, ty_]); text(tx_, ty_, tag, 7, FB, BLUE); };
+        for (const n of NOZ) {
+          if (n.bottom === 'down') continue;
+          const sb = Math.sin(n.bearing * RAD), cb = Math.cos(n.bearing * RAD);
+          if (n.type === 'roof_stub') { if (angd(n.bearing, cam.az) < 100 || n.r < R * 0.4) put([n.r * sb, n.r * cb, n.z + (n.proj || 100)], n.tag); continue; }
+          if (angd(n.bearing, cam.az) > 80) continue;
+          const rr = (n.rw || R) + (n.stack && n.stack.length ? n.stack[n.stack.length - 1][1] : 100);
+          put([rr * sb, rr * cb, n.type === 'level_gauge' ? (n.z || Z_WALL) : n.z], n.tag);
+        }
+        for (const LIDx of LIDALL) if (T.roof_r < 60 || angd(LIDx.bearing, cam.az) < 100) {
+          put([T.roof_r * Math.sin(LIDx.bearing * RAD), T.roof_r * Math.cos(LIDx.bearing * RAD), T.roof_z + 60], LIDx.tag);
+        }
+      }
     }
-    const capY = Math.min(uTop - uH, isoMarks === false ? 1e9 : isoMarks - 0.5), capX = uLeft + uW / 2;
-    text(capX, capY - 4, 'ISOMETRIC VIEW', 8, FB, CHAR, 'c');
-    text(capX, capY - 7, COL.coerco.toUpperCase() + (isoFit ? ' - INDICATIVE' : SH ? ' - INDICATIVE, PICTURE SHOWS STANDARD FITOUT' : ' - INDICATIVE, FITTINGS NOT SHOWN'), 5.2, F, GREY, 'c');
+    const capX = uLeft + uW / 2;
+    text(capX, 52.4, 'PERSPECTIVE VIEW', 15, FB, BLUE, 'c');
+    if (!isoFit) text(capX, 49.8, SH ? 'PICTURE SHOWS STANDARD FITOUT' : 'FITTINGS NOT SHOWN', 6, F, BLUE, 'c');
 
     // ---------------------------------------------------------------- elevations
-    const s2 = pickScale(Math.max(2 * R / 68, (Z_TOT + LIFT + 450) / 62), [20, 25, 30, 40, 50, 60, 75, 100, 125, 150]), S2 = 1 / s2;
-    const base_y = 56 + LIFT * S2;   // Y(0) = tank base; the ground is at Y(-LIFT) on a raised frame
-    let VIEWS = [[0, "VIEW FROM 0° (12 O'CLOCK)"], [90, "VIEW FROM 90° (3 O'CLOCK)"], [180, "VIEW FROM 180° (6 O'CLOCK)"], [270, "VIEW FROM 270° (9 O'CLOCK)"]];
-    VIEWS = VIEWS.filter(v => (T.views || [0, 90, 180, 270]).includes(v[0]));
-    const ecs = {4: [57, 153, 249, 345], 3: [75, 200, 325]}[VIEWS.length];
+    // v2.0 views (Bradyn 02/12/2026): FRONT VIEW (from 180°, 6 o'clock) and SIDE VIEW (from 90°), as on Engineering's GAs;
+    // a third (REAR, from 0°) or fourth (SIDE, from 270°) view only when a fitting can't be seen in the views already chosen
+    const VNAME = {180: 'FRONT VIEW', 90: 'SIDE VIEW', 0: 'REAR VIEW', 270: 'SIDE VIEW (270°)'};
+    const allowedV = T.views || [0, 90, 180, 270];
+    const seenIn = (n, phi) => n.bottom === 'down' || n.type === 'roof_stub' || (n.wp ? (n.nv[0] * Math.sin(phi * RAD) + n.nv[1] * Math.cos(phi * RAD)) >= -0.05 : Math.cos((n.bearing - phi) * RAD) >= -0.05);
+    let vsel = [180, 90].filter(v => allowedV.includes(v));
+    for (const cand of [0, 270]) {
+      const hidden = NOZ.filter(n => !vsel.some(v => seenIn(n, v)));
+      if (!hidden.length) break;
+      const best = [0, 270].filter(v => allowedV.includes(v) && !vsel.includes(v)).sort((a, b) => hidden.filter(n => seenIn(n, b)).length - hidden.filter(n => seenIn(n, a)).length)[0];
+      if (best == null || !hidden.some(n => seenIn(n, best))) break;
+      vsel.push(best);
+    }
+    { const still = NOZ.filter(n => !vsel.some(v => seenIn(n, v))); if (still.length) say('WARN', `${still.map(n => n.tag).join(', ')} can't be seen in any elevation - the top view shows ${still.length > 1 ? 'them' : 'it'}.`); }
+    const VIEWS = vsel.map(v => [v, VNAME[v]]);
+    // elevation band: x 12-256 (first ~30 mm kept for the overall height dimensions), y 64 up to just under the TOP VIEW title
+    const EL_X0 = 40, EL_X1 = 256, slotW = (EL_X1 - EL_X0) / VIEWS.length, EL_TOP = cy - HWV(0) * S1 - 28;
+    const s2 = pickScale(Math.max(2 * R / (slotW - 22), (Z_TOT + LIFT + 480) / (EL_TOP - 64)), [15, 20, 25, 30, 40, 50, 60, 75, 100, 125, 150]), S2 = 1 / s2;
+    const base_y = 64 + LIFT * S2;   // Y(0) = tank base; the ground is at Y(-LIFT) on a raised frame
+    const ecs = VIEWS.map((v, i) => EL_X0 + slotW * (i + 0.5));
     const PLACED = [];
     function pb(bx, by, tag, ax_, ay_) {
       let tries = 0;
@@ -1352,54 +1514,66 @@
         if (cs < -0.05) continue;
         if (n.type === 'level_gauge') { gaugeElev(X, Y, sn, cs, n); continue; }
         const [tip, ry, sgn] = n.wp ? nozzleOblique(xm => X(xm + off), Y(n.z), 0, sn, cs, n) : nozzleOblique(X, Y(n.z), n.rw || R, sn, cs, n);
-        (n.views = n.views || []).push([phi, cs, X, Y, HW]);
+        (n.views = n.views || []).push([phi, cs, X, Y, HW, sgn]);
         pb(tip + sgn * 5.5, Y(n.z) + (n.height === 'ToT' ? 12 : 9), n.tag, tip + sgn * 0.3, Y(n.z) + ry * 0.8);
       }
       const G0 = -LIFT;   // ground
       line(X(-HW) - 4, Y(G0), X(HW) + 4, Y(G0), 0.6, CHAR);
       for (let kk = 0; kk < 14; kk++) { const xx = X(-HW) - 3 + kk * 7.3 * (2 * HW * S2 + 6) / 100; line(xx, Y(G0), xx - 1.5, Y(G0) - 1.5, 0.15, GREY); }
       line(ex, Y(G0 - 150), ex, Y(Z_TOT + 600), 0.15, GREY, [4, 1, 1, 1]);
-      for (const [sx, a_] of [[-HW, phi + 90], [0, phi], [HW, phi - 90]]) { text(X(sx), Y(G0) - 4.5, `${Math.trunc(mod(a_, 360))}°`, 6, FB, DIM, 'c'); line(X(sx), Y(G0) - 2.8, X(sx), Y(G0) - 1.0, 0.25, DIM); }
-      text(ex, Y(G0) - 11, title, 8.5, FB, CHAR, 'c'); text(ex, Y(G0) - 14.3, `SCALE 1:${g(s2)}`, 5.8, F, GREY, 'c');
+      for (const [sx, a_] of [[-HW, phi + 90], [0, phi], [HW, phi - 90]]) { text(X(sx), Y(G0) - 4.2, `${Math.trunc(mod(a_, 360))}°`, 6, F, BLUE, 'c'); line(X(sx), Y(G0) - 2.6, X(sx), Y(G0) - 1.0, 0.2, BLUE); }
+      text(ex, 52.4, title, 15, FB, BLUE, 'c');
     }
     VIEWS.forEach(([phi, title], i) => elevation(ecs[i], phi, title));
-    if (base_y + (Z_TOT + 350) * S2 + 10 > ELEV_TOP + 6 + (T.cone ? 6 : 0)) say('WARN', 'Elevations reach into the top-view band - check the layout.');
-    {
-      const HL = HWV(VIEWS[VIEWS.length - 1][0]), X4 = xm => ecs[ecs.length - 1] + xm * S2, Y4 = zm => base_y + zm * S2, dx0 = X4(HL) + 13;
-      if (T.cone) {   // cone base tanks: cone, wall, tank total; frame height and overall from the ground when on a frame
-        vdim(dx0, Y4(0), Y4(T.z_cone), `${T.z_cone} CONE`, X4(HL) + 10.5);
-        vdim(dx0 + 5.3, Y4(0), Y4(Z_WALL), `${Z_WALL} WALL`, X4(HL) + 10.5);
-        vdim(dx0 + 10.6, Y4(0), Y4(Z_TOT), `${Z_TOT} TANK`, X4(250));
-        if (T.stand) { vdim(dx0 + 15.9, Y4(-LIFT), Y4(-LIFT + T.stand.height), `${T.stand.height} FRAME`, X4(HL) + 10.5);
-          if (LIFT) vdim(dx0 + 21.2, Y4(-LIFT), Y4(Z_TOT), `${g(Z_TOT + LIFT)} OVERALL`, X4(250)); }
-      } else {
-      vdim(dx0, Y4(0), Y4(Z_WALL), `${Z_WALL} WALL`, X4(HL) + 10.5);
-      vdim(dx0 + 5.3, Y4(0), Y4(Z_FLAT), `${Z_FLAT} FLAT AREA`, X4(HL) + 10.5);
-      vdim(dx0 + 10.6, Y4(0), Y4(Z_TOT), `${Z_TOT} TOTAL (BARE TANK)`, X4(250));
-      }
-    }
+    if (base_y + (Z_TOT + 350) * S2 + 10 > cy - HWV(0) * S1 - 22) say('WARN', 'Elevations reach into the top view - check the layout.');
+    // overall heights left of the front view: "3058 / TANK HEIGHT", "2416 / TANK WALL HEIGHT" (Engineering's GAs)
+    const LEFT_STACK = {};
+    const odim = (xd, y1, y2, val, lab, xext) => {
+      line(xd, y1, xd, y2, 0.2, BLUE); arrow(xd, y1, -90, 1.3, BLUE); arrow(xd, y2, 90, 1.3, BLUE);
+      line(xext, y2, xd - 1, y2, 0.15, BLUE); line(xext, y1, xd - 1, y1, 0.15, BLUE);
+      text(xd - 4.4, (y1 + y2) / 2, String(val), 7, F, BLUE, 'c', 90); if (lab) text(xd - 1.0, (y1 + y2) / 2, lab, 7, F, BLUE, 'c', 90);
+    };
     const heights = new Map();
-    for (const n of NOZ) if (n.height !== 'ToT' && n.type !== 'roof_stub' && n.views) {
+    for (const n of NOZ) if (n.height !== 'ToT' && n.type !== 'roof_stub' && n.type !== 'level_gauge' && n.bottom !== 'down' && n.views) {
       const best = n.views.reduce((a, b) => b[1] > a[1] ? b : a);
-      if (!heights.has(n.z) || best[1] > heights.get(n.z)[1]) heights.set(n.z, best);
+      const key = `${g(pyround(n.z))}|${best[0]}|${best[5] > 0 ? 'R' : 'L'}`;
+      if (!heights.has(key)) heights.set(key, [n.z, best]);
     }
-    const stackx = {}, LBL = {};
-    for (const [z, [phi, , X, Y, HWd]] of [...heights.entries()].sort((a, b) => a[0] - b[0])) {
-      const k_ = stackx[phi] || 0, Rh = HWd || R; stackx[phi] = k_ + 1;
-      const xd = X(-Rh) - 4 - k_ * 4.2;
-      line(xd, Y(0), xd, Y(z), 0.2, DIM); arrow(xd, Y(0), -90, 1.2); arrow(xd, Y(z), 90, 1.2); line(xd - 1, Y(z), X(-Rh) - 1, Y(z), 0.15, DIM);
-      if (z > 900) text(xd - 0.8, (Y(0) + Y(z)) / 2, `${g(z)} CL`, 5.2, FB, DIM, 'c', 90);
-      else { const ly = Math.max(Y(z) + 1.2, (LBL[phi] ?? -99) + 2.6); LBL[phi] = ly; text(xd - 0.8, ly, `${g(z)} CL`, 5.2, FB, DIM, 'r'); }
+    const stackx = {};
+    for (const [, [z, [phi, , X, Y, HWd, side]]] of [...heights.entries()].sort((a, b) => a[1][0] - b[1][0])) {
+      const right = side > 0, sk = `${phi}${right ? 'R' : 'L'}`, k_ = stackx[sk] || 0, Rh = HWd || R; stackx[sk] = k_ + 1;
+      const xd = right ? X(Rh) + 5 + k_ * 5 : X(-Rh) - 5 - k_ * 5;
+      line(xd, Y(0), xd, Y(z), 0.2, BLUE); arrow(xd, Y(0), -90, 1.2, BLUE); arrow(xd, Y(z), 90, 1.2, BLUE);
+      line(right ? X(Rh) + 1 : xd - 1, Y(z), right ? xd + 1 : X(-Rh) - 1, Y(z), 0.15, BLUE);
+      line(right ? X(Rh) + 1 : xd - 1, Y(0), right ? xd + 1 : X(-Rh) - 1, Y(0), 0.15, BLUE);
+      const lab = g(pyround(z));
+      if (z * S2 > 9) text(xd - 1.0, (Y(0) + Y(z)) / 2, lab, 7, F, BLUE, 'c', 90);
+      else text(xd - 1.0, Y(z) + 2.5, lab, 7, F, BLUE, 'c', 90);
+    }
+    {
+      const phi0 = VIEWS[0][0], HL = HWV(phi0), X1 = xm => ecs[0] + xm * S2, Y1 = zm => base_y + zm * S2;
+      const xl = X1(-HL) - 5 - (stackx[`${phi0}L`] || 0) * 5 - 4;
+      if (T.cone) {
+        odim(xl, Y1(0), Y1(Z_TOT), Z_TOT, 'TANK HEIGHT', X1(-250)); odim(xl - 11, Y1(0), Y1(T.z_cone), T.z_cone, 'CONE HEIGHT', X1(-HL) - 1);
+        if (T.stand && LIFT) odim(xl - 22, Y1(-LIFT), Y1(Z_TOT), g(Z_TOT + LIFT), 'OVERALL HEIGHT', X1(-250));
+      } else {
+        odim(xl - 11, Y1(0), Y1(Z_TOT), Z_TOT, 'TANK HEIGHT', X1(-250));
+        odim(xl, Y1(0), Y1(Z_WALL), Z_WALL, 'TANK WALL HEIGHT', X1(-HL) - 1);
+        if (T.stand && LIFT) odim(xl - 22, Y1(-LIFT), Y1(Z_TOT), g(Z_TOT + LIFT), 'OVERALL HEIGHT', X1(-250));
+      }
+      if (xl - (T.stand && LIFT ? 22 : 11) - 6 < FR_IN[0] + 1) say('WARN', 'Height dimensions run off the left of the sheet - check the layout.');
     }
 
     // ---------------------------------------------------------------- title block
     const tag_short = JOB.tank_tag_short || String(JOB.tank_tag).split(' ')[0];
-    titleBlock(PEN, env, {client: JOB.client, attention: JOB.attention, ref: JOB.ref || (JOB.proposal ? `Sales Proposal ${JOB.proposal}` : ''),
-      tagLabel: 'TANK TAG', tag: `${JOB.tank_tag} (${qty} off)`, title: T.tb_title,
-      sub: `${tag_short.toUpperCase()}  |  SG ${JOB.sg}  |  ${COL.coerco.toUpperCase()}  |  NOZZLE ARRANGEMENT`,
-      drawing_no: JOB.drawing_no, rev: JOB.rev, sheet: JOB.sheet, date: JOB.date, material: 'LLDPE',
-      part_no: JOB.part_no || `${T.model}${T.water ? '' : JOB.sg}${COL.suffix ? '-' + COL.suffix : ''}`, base_dwg: T.base_dwg,
-      drawn: JOB.prepared_by, checked: JOB.checked_by, approved: JOB.approved_by, revisions: JOB.revisions});
+    const partNo = JOB.part_no || `${T.model}${T.water ? '' : JOB.sg}${COL.suffix ? '-' + COL.suffix : ''}`;
+    const capTxt = capL ? `${capL.replace(/,/g, '')}LTR ` : '';
+    draftSheet(PEN, env, {client: [JOB.client, JOB.site].filter(Boolean).join(' - '),
+      project: JOB.project || `${capTxt}${T.water ? 'WATER' : 'INDUSTRIAL'} STORAGE TANK${qty > 1 ? 'S' : ''} - ${JOB.tank_tag}`,
+      descr: JOB.descr || 'GENERAL ARRANGEMENT', part_no: partNo, drawing_no: JOB.drawing_no, rev: JOB.rev, date: JOB.date, sheet: JOB.sheet,
+      finish: COL.coerco, material: 'LLDPE', weight: W_KG != null ? gc(W_KG) : '', drawn_init: initials(JOB.prepared_by),
+      checked: JOB.checked_by, approved: JOB.approved_by,
+      revisions: (JOB.revisions || []).map(r => [r[0], r[1], r[2], r[3]])});
     return {doc, msgs, noz: NOZ};
   }
 
@@ -1460,7 +1634,7 @@
       c.ff = Number(c.ff || SP.ff);
       c.need = A.T.R + c.proj + c.stackA + c.ff + c.stackB + c.proj + B.T.R;
       // height: same CL on both tanks (straight spool)
-      const fr = fod / 2, hk = String(c.height == null ? 'low level' : c.height).toLowerCase().replace(/[ _-]/g, '');
+      const fr = c.fod / 2, hk = String(c.height == null ? 'low level' : c.height).toLowerCase().replace(/[ _-]/g, '');
       const zOf = T => ['lowlevel', 'low', 'min', 'll'].includes(hk) ? fr + Math.max(LOW_LEVEL_CLEAR, T.min_edge_base ?? 25) : ['highlevel', 'high', 'tow', 'hl'].includes(hk) ? T.z_wall - fr - (T.min_edge_top || 0) : Number(c.height);
       const za = zOf(A.T), zb = zOf(B.T);
       if (!isFinite(za)) stop(`${c.line}: height '${c.height}' not understood - give a number (CL) or low / high level.`);
@@ -1534,10 +1708,7 @@
     const P = makePen(doc), {line, rect, circle, ellipse, text, poly, para, bubble, leader, arrow, replay, wrap, tokens, drawLines, yy, fitText} = P, F = 'normal', FB = 'bold';
     const models = [...new Set(TK.map(t => t.model))];
     const sysTitle = SYS.system_name ? String(SYS.system_name).toUpperCase() : `${TK.length} TANK SYSTEM`;
-    rect(6, 6, W - 12, H - 12, 0.6); rect(8, 8, W - 16, H - 16, 0.25);
-    fitText(12, 279, `${sysTitle} - GENERAL ARRANGEMENT`, 280, 15, FB, CHAR);
-    fitText(12, 271.5, `SYSTEM ARRANGEMENT  |  ${String(SYS.client).toUpperCase()}${SYS.site ? '  |  ' + String(SYS.site).toUpperCase() : ''}  |  ${TK.length} TANKS (${models.map(m => `${TK.filter(t => t.model === m).length} x ${m}`).join(', ')})`, 280, 9, FB, ORANGE);
-    line(12, 268.5, 125, 268.5, 0.8, ORANGE);
+    sysCTM(doc);   // v2.0: old sheet content scaled into the drafting template's drawing area
     // notes
     const gpNames = groups.map((gp, i) => `${gp.tanks.map(t => t.tag).join(gp.tanks.length > 2 ? ', ' : ' & ')} - sheet ${i + 2}`);
     const sysNotes = [`${TK.length} tanks: ${TK.map(t => `${t.tag} ${t.model} SG ${t.sg || SYS.sg} ${COLS[t.tag].coerco}`).join('; ')}.`,
@@ -1679,7 +1850,10 @@
     text((EX0 + EX1) / 2, EY0 - 12.5, "FRONT ELEVATION - VIEW FROM 180° (6 O'CLOCK)", 8.5, FB, CHAR, 'c'); text((EX0 + EX1) / 2, EY0 - 15.6, `SCALE 1:${sE}  |  TANK-TO-TANK CONNECTIONS ONLY - OTHER NOZZLES ON THE PLAN AND TANK SHEETS`, 5.8, F, GREY, 'c');
     const tbCommon = {client: SYS.client, attention: SYS.attention, ref: SYS.ref || (SYS.proposal ? `Sales Proposal ${SYS.proposal}` : ''), drawing_no: SYS.drawing_no, rev: SYS.rev, date: SYS.date,
       drawn: SYS.prepared_by, checked: SYS.checked_by, approved: SYS.approved_by, revisions: SYS.revisions, tagLabel: 'TANK TAGS', tag: TK.map(t => t.tag).join(', ')};
-    titleBlock(P, env, Object.assign({}, tbCommon, {title: `${sysTitle} - GENERAL ARRANGEMENT`, sub: `${TK.length} TANKS  |  ${CN.length} TANK-TO-TANK CONNECTION${CN.length > 1 ? 'S' : ''}  |  SYSTEM ARRANGEMENT`, sheet: sheet(1), material: 'LLDPE / HDPE', part_no: '-', base_dwg: models.map(m => packs[m].model.base_dwg).join(', ')}));
+    doc.restoreGraphicsState();
+    draftSheet(P, env, {client: [SYS.client, SYS.site].filter(Boolean).join(' - '), project: `${sysTitle} - ${TK.map(t => t.tag).join(', ')}`, descr: 'TANK LAYOUT', part_no: '-',
+      drawing_no: SYS.drawing_no, rev: SYS.rev, date: SYS.date, sheet: sheet(1), finish: [...new Set(TK.map(t => COLS[t.tag].coerco))].join(' / '), material: 'LLDPE / HDPE',
+      drawn_init: initials(SYS.prepared_by), checked: SYS.checked_by, approved: SYS.approved_by, revisions: SYS.revisions});
     // ------------------------------------------------ tank sheets
     groups.forEach((gp, i) => {
       const t = gp.tanks[0], tags = gp.tanks.map(q => q.tag), tagTxt = tags.length > 2 ? tags.join(', ') : tags.join(' & ');
@@ -1694,10 +1868,7 @@
 
   function spoolSheet(SYS, S, env, tb, sysTitle) {
     const {CN} = S, doc = newSheet(env), P = makePen(doc), {line, rect, circle, text, poly, para, arrow, bubble, leader} = P, F = 'normal', FB = 'bold';
-    rect(6, 6, W - 12, H - 12, 0.6); rect(8, 8, W - 16, H - 16, 0.25);
-    text(12, 279, 'TANK-TO-TANK SPOOL ASSEMBLY DETAIL', 15, FB, CHAR);
-    text(12, 271.5, `SPOOLS, VALVES & BOLTING  |  ${String(SYS.client).toUpperCase()}  |  ${CN.length} LINE${CN.length > 1 ? 'S' : ''}`, 9, FB, ORANGE);
-    line(12, 268.5, 125, 268.5, 0.8, ORANGE);
+    sysCTM(doc);
     // distinct assembly types
     const tkey = c => [c.od, c.table, c.finish, c.valves, c.spacer, c.bellows, Math.round(c.ff_actual)].join('|');
     const types = []; CN.forEach(c => { const k = tkey(c), t = types.find(q => q.k === k); if (t) t.lines.push(c); else types.push({k, c, lines: [c]}); });
@@ -1792,7 +1963,9 @@
       'Studs pass right through the valve joint (backing ring, stub collar, gasket, spacer, gasket, valve, gasket, spool collar, backing ring). Lengths rounded up to the next 10mm.',
       'Spools to be supported independently of the tanks; allow for tank settlement and thermal movement.'];
     for (const s of key) ky -= para(kx, ky, kw, s, 6, 7.4, F, CHAR, '-') + 0.4;
-    titleBlock(P, env, Object.assign({}, tb, {title: 'SPOOL ASSEMBLY DETAIL', sub: `${sysTitle}  |  TANK-TO-TANK CONNECTIONS  |  BILL OF MATERIALS`, material: 'HDPE / GALV', part_no: '-', base_dwg: '-', caveat2: 'VALVE & SPACER SIZES TYPICAL - CONFIRM.'}));
+    doc.restoreGraphicsState();
+    draftSheet(P, env, {client: [SYS.client, SYS.site].filter(Boolean).join(' - '), project: `${sysTitle} - TANK-TO-TANK CONNECTIONS`, descr: 'SPOOL ASSEMBLY DETAIL', part_no: '-',
+      drawing_no: tb.drawing_no, rev: tb.rev, date: tb.date, sheet: tb.sheet, finish: 'AS SPECIFIED', material: 'HDPE / GALV', drawn_init: initials(tb.drawn), checked: tb.checked, approved: tb.approved, revisions: tb.revisions});
   }
   function studLen(c) {
     const d = STUD(c.hole), nut = 0.8 * d, extra = 2 * nut + 2 * 6;
@@ -1820,5 +1993,5 @@
     return {model: hdr.model, arr, img};
   }
 
-  return {build, buildSystem, systemPlan, layout, unpack, merge, isStdFitout, slimShape, extraBosses, flatPanel, flatSpotB, findColour, isoFittings, pngRGBA, lidOptions: m => lidOptions(m), LID_OPTIONS, brassFr: s => BRASS_DIM[s] ? brassParts(s).fr : 0.92 * s, SS_TF_SIZES, version: '1.53'};
+  return {build, buildSystem, systemPlan, layout, unpack, merge, isStdFitout, slimShape, extraBosses, flatPanel, flatSpotB, findColour, isoFittings, pngRGBA, lidOptions: m => lidOptions(m), LID_OPTIONS, brassFr: s => BRASS_DIM[s] ? brassParts(s).fr : 0.92 * s, SS_TF_SIZES, version: '2.0'};
 }));

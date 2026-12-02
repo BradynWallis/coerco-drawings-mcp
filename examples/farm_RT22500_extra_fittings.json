@@ -13,15 +13,6 @@
  "qty": 1,
  "sg": "1.0",
  "colour": "MSG",
- "notes": {
-  "TANK": [
-   "Tank tag: TK-01. Quantity: 1 off."
-  ],
-  "INSTALLATION": [
-   "To be installed on a flat surface only, free from debris. Tank roof not trafficable.",
-   "Refer to relevant Coerco IOM."
-  ]
- },
  "fittings": [
   {
    "tag": "N1",

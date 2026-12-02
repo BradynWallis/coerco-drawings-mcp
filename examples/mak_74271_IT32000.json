@@ -12,24 +12,8 @@
  "sg": "1.2",
  "colour": "MSG",
  "model": "IT32000",
- "drawing_no": "74271-GA-02",
- "out": "74271-GA-02_RevA.pdf",
- "notes": {
-  "TANK": [
-   "Tank tag: TK-201 - Potable Water Tank. Quantity: 1 off.",
-   "Cyclone tie-downs: not included (client to confirm)."
-  ],
-  "INSTALLATION": [
-   "To be installed on a flat surface only, free from debris. Tank roof not trafficable.",
-   "Refer to relevant Coerco IOM."
-  ],
-  "MATERIAL & STANDARDS": [
-   "Polyethylene with high ESCR, chemical resistance, stiffness &amp; toughness. UV stabilised.",
-   "Conforms to AS 4766:2020. Structurally designed to meet Region D, Terrain Category 1*, Importance Level 2 wind loads.",
-   "Tank restraints are required in wind regions C and D (refer AS1170.2); in regions A and B restraints may be required depending on site conditions, exposure and fill level.",
-   "*AS1170.2 winds for Z &le; 5 m: if tank is on an undulation &gt; 5 m above surrounds, refer to Coerco."
-  ]
- },
+ "drawing_no": "74271-GA-002",
+ "out": "74271-GA-002_RevA.pdf",
  "fittings": [
   {
    "tag": "N1",

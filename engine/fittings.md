@@ -1,6 +1,6 @@
 # Fitting library
 
-Wall and roof-pad nozzles are drawn from coaxial stacks in `scripts/ga_engine.js` (`stackFor`). Symbols are enlarged x1.4 for clarity (noted on every drawing); clash checks use real sizes.
+Wall and roof-pad nozzles are drawn from coaxial stacks in `scripts/ga_engine.js` (`stackFor`). Fittings are drawn exactly to scale; clash checks use real sizes.
 
 | Type (`type`) | Coerco item | Sizes in library | Job fields | Drawn as |
 | --- | --- | --- | --- | --- |
@@ -13,7 +13,13 @@ Wall and roof-pad nozzles are drawn from coaxial stacks in `scripts/ga_engine.js
 
 Stub OD → backing flange DN follows the Acu-Tech HDPE catalogue 2026 (stub flange adapter and GMS Table D backing flange tables, catalogue pp. 134-137). Stub length and collar sizes aren't in the catalogue and are indicative. verify against the stub flange supplier's data when it arrives.
 
+## Compensating plates (v2.0)
+
+Welded fittings of 315 OD (DN300) and larger get a compensating plate (Gareth, 16/02/2026): no EXO code, noted on the drawing ("w/ COMPENSATING PLATE" in the schedule + a tank note), not drawn yet. Send plate dimensions to draw them.
+
 ## Not in the library yet (stop and ask)
+
+- SAM-710 side access manhole (`type: "sam710"`, or SAM-710 in the code/description): needs min SG 1.5 + compensating plate. The engine stops until its dimensions, a photo and the EXO code are added.
 
 - TAL-10 level gauge: pipe offset (~70mm), crosshead fixing (~300mm in from the rim), rib offset (~150mm) and base plate size read off install photos; rib positions per model need Bradyn's check (gauge_positions_check.png).
 - Anything else: stop, tell the user what is missing, and ask for a photo, dimensions and the EXO stock code.
